@@ -20,7 +20,7 @@ SWIFT      := swift build --package-path $(APP_DIR) -c release --disable-sandbox
 VERSION      ?= $(shell git describe --tags --abbrev=0 --match 'v*' 2>/dev/null | sed 's/^v//')
 VERSION_NOTE := $(if $(filter command line,$(origin VERSION)),specified via CLI,from latest tag)
 
-.PHONY: build run install log clean selftest test i18n entitlements icon cert-export signing-info dist release
+.PHONY: build run install log clean selftest test i18n entitlements icon screenshots cert-export signing-info dist release
 
 build:
 	$(SWIFT)
@@ -97,6 +97,14 @@ _icon-run:
 	"$$($(SWIFT) --show-bin-path)/$(APP_NAME)" --icon $(APP_DIR)/build/AppIcon.iconset
 	iconutil -c icns $(APP_DIR)/build/AppIcon.iconset -o $(APP_DIR)/Resources/AppIcon.icns
 	@echo "✓ Generated $(APP_DIR)/Resources/AppIcon.icns"
+
+# Render Dark-mode documentation screenshots into docs/screenshots/ from live SwiftUI views.
+screenshots:
+	$(MAKE) --no-print-directory DEV=1 _screenshots-run
+
+_screenshots-run:
+	$(SWIFT)
+	"$$($(SWIFT) --show-bin-path)/$(APP_NAME)" --screenshots docs/screenshots
 
 # Export the persistent local signing keychain (for migrating machines or CI).
 cert-export:

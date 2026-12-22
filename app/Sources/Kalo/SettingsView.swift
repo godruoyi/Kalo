@@ -51,12 +51,18 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var store: CalendarStore
-    @State private var selectedTab: SettingsTab = .general
+    @State private var selectedTab: SettingsTab
     @State private var hoveredTab: SettingsTab?
     @State private var previewDate: Date = Date()
     @State private var timeZoneQuery: String = ""
 
     private let previewTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    init(settings: Settings, store: CalendarStore, initialTab: SettingsTab = .general) {
+        self.settings = settings
+        self.store = store
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -78,7 +84,7 @@ struct SettingsView: View {
     // MARK: - Unified Translucent Sidebar
 
     private var sidebar: some View {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1"
 
         return ZStack(alignment: .topLeading) {
             SidebarMaterialView()
@@ -765,7 +771,7 @@ struct SettingsView: View {
     // MARK: - General Tab
 
     private var generalTab: some View {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1"
 
         return VStack(alignment: .leading, spacing: Design.sectionSpacing) {
             SettingsGroup(title: L.t("Startup & Appearance")) {

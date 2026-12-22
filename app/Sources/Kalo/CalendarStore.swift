@@ -630,4 +630,176 @@ final class CalendarStore: ObservableObject {
         monthEventsByDayKey = grouped
         upNextEvent = items.first(where: { !$0.isAllDay && $0.endDate > now })
     }
+
+    #if KALO_DEV
+    /// Populates realistic in-memory demo calendars and events for automated README screenshot capture.
+    func loadScreenshotDemoData(referenceDate now: Date) {
+        let cal = currentCalendar
+        let today = cal.startOfDay(for: now)
+        displayedMonth = today
+        selectedDate = today
+        authState = .authorized
+
+        calendars = [
+            CalendarSourceInfo(id: "demo-work", title: "Work", sourceTitle: "Google", color: .systemBlue),
+            CalendarSourceInfo(id: "demo-eng", title: "Engineering", sourceTitle: "Google", color: .systemOrange),
+            CalendarSourceInfo(id: "demo-personal", title: "Personal", sourceTitle: "iCloud", color: .systemGreen),
+            CalendarSourceInfo(id: "demo-design", title: "Design", sourceTitle: "iCloud", color: .systemPurple),
+        ]
+
+        func day(_ offset: Int, hour: Int, minute: Int = 0) -> Date {
+            let base = cal.date(byAdding: .day, value: offset, to: today) ?? today
+            return cal.date(bySettingHour: hour, minute: minute, second: 0, of: base) ?? base
+        }
+
+        func makeEvent(
+            id: String,
+            title: String,
+            start: Date,
+            end: Date,
+            allDay: Bool = false,
+            calID: String,
+            calTitle: String,
+            color: NSColor,
+            location: String? = nil,
+            notes: String? = nil,
+            attendees: Int = 0
+        ) -> CalendarEventItem {
+            CalendarEventItem(
+                id: id,
+                eventIdentifier: id,
+                title: title,
+                startDate: start,
+                endDate: end,
+                isAllDay: allDay,
+                calendarID: calID,
+                calendarTitle: calTitle,
+                calendarColor: color,
+                location: location,
+                notes: notes,
+                url: nil,
+                attendeeCount: attendees,
+                isDeclined: false,
+                meetingLink: MeetingLinkParser.extract(url: nil, location: location, notes: notes),
+                isSample: false
+            )
+        }
+
+        let soonStart = now.addingTimeInterval(12 * 60)
+        let soonEnd = soonStart.addingTimeInterval(30 * 60)
+
+        let items: [CalendarEventItem] = [
+            makeEvent(
+                id: "d-allday",
+                title: "Q4 Sprint Planning Week",
+                start: today,
+                end: cal.date(byAdding: .day, value: 1, to: today) ?? today,
+                allDay: true,
+                calID: "demo-eng",
+                calTitle: "Engineering",
+                color: .systemOrange
+            ),
+            makeEvent(
+                id: "d-meet",
+                title: "Daily Standup & Sync",
+                start: soonStart,
+                end: soonEnd,
+                calID: "demo-work",
+                calTitle: "Work",
+                color: .systemBlue,
+                location: "https://meet.google.com/abc-defg-hij",
+                notes: "Release readiness & menu bar polish.",
+                attendees: 6
+            ),
+            makeEvent(
+                id: "d-zoom",
+                title: "Design Critique",
+                start: day(0, hour: 16, minute: 0),
+                end: day(0, hour: 17, minute: 0),
+                calID: "demo-design",
+                calTitle: "Design",
+                color: .systemPurple,
+                location: "Zoom",
+                notes: "https://us02web.zoom.us/j/89123456789",
+                attendees: 4
+            ),
+            makeEvent(
+                id: "d-prev1",
+                title: "Architecture Review",
+                start: day(-4, hour: 11),
+                end: day(-4, hour: 12),
+                calID: "demo-eng",
+                calTitle: "Engineering",
+                color: .systemOrange
+            ),
+            makeEvent(
+                id: "d-prev2",
+                title: "Team Lunch",
+                start: day(-2, hour: 12),
+                end: day(-2, hour: 13),
+                calID: "demo-personal",
+                calTitle: "Personal",
+                color: .systemGreen
+            ),
+            makeEvent(
+                id: "d-prev3",
+                title: "Product Sync",
+                start: day(-1, hour: 15),
+                end: day(-1, hour: 16),
+                calID: "demo-work",
+                calTitle: "Work",
+                color: .systemBlue
+            ),
+            makeEvent(
+                id: "d-next1",
+                title: "1:1 Product Review",
+                start: day(1, hour: 10),
+                end: day(1, hour: 11),
+                calID: "demo-work",
+                calTitle: "Work",
+                color: .systemBlue,
+                location: "https://meet.google.com/xyz-uvwx-rst",
+                attendees: 2
+            ),
+            makeEvent(
+                id: "d-next2",
+                title: "Gym & Swim",
+                start: day(2, hour: 19),
+                end: day(2, hour: 20),
+                calID: "demo-personal",
+                calTitle: "Personal",
+                color: .systemGreen
+            ),
+            makeEvent(
+                id: "d-next3",
+                title: "Release Retrospective",
+                start: day(4, hour: 14),
+                end: day(4, hour: 15),
+                calID: "demo-eng",
+                calTitle: "Engineering",
+                color: .systemOrange
+            ),
+            makeEvent(
+                id: "d-next4",
+                title: "UI Polish Session",
+                start: day(4, hour: 16),
+                end: day(4, hour: 17),
+                calID: "demo-design",
+                calTitle: "Design",
+                color: .systemPurple
+            ),
+        ]
+
+        var grouped: [String: [CalendarEventItem]] = [:]
+        for item in items {
+            let key = dayKey(for: item.startDate)
+            grouped[key, default: []].append(item)
+        }
+        for (k, v) in grouped {
+            grouped[k] = Self.sortEvents(v)
+        }
+        monthEventsByDayKey = grouped
+        upNextEvent = nil
+    }
+    #endif
 }

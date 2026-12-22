@@ -302,7 +302,7 @@ final class MeetingReminderManager: NSObject, UNUserNotificationCenterDelegate {
 
 // MARK: - Floating Alert Card SwiftUI View
 
-private struct MeetingAlertCardView: View {
+struct MeetingAlertCardView: View {
     let event: CalendarEventItem
     @ObservedObject var settings: Settings
     let onJoin: (URL) -> Void
@@ -373,11 +373,17 @@ private struct MeetingAlertCardView: View {
                     } label: {
                         Label(L.t(link.provider.shortJoinTitleKey), systemImage: link.provider.symbolName)
                             .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(isStartingOrLive ? Color.green : Color.accentColor)
+                            )
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
-                    .tint(isStartingOrLive ? .green : .accentColor)
+                    .buttonStyle(.plain)
+                    .withoutFocusRing()
                 }
 
                 Button(L.t("Snooze 1m")) {

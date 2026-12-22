@@ -58,7 +58,7 @@ info "Latest tag: ${LATEST:-<none>}"
 
 if [ -z "$VERSION" ]; then
   if [ -z "$LATEST" ]; then
-    VERSION="0.1.0"
+    VERSION="0.0.1"
   else
     core="${LATEST#v}"
     IFS=. read -r maj min pat <<< "$core"

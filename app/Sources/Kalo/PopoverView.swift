@@ -81,10 +81,17 @@ struct PopoverView: View {
                 } label: {
                     Label(L.t(link.provider.shortJoinTitleKey), systemImage: link.provider.symbolName)
                         .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isNow ? Color.green : Color.accentColor)
+                        )
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .tint(isNow ? .green : .accentColor)
+                .buttonStyle(.plain)
+                .withoutFocusRing()
             }
         }
         .padding(.horizontal, 12)
@@ -193,9 +200,11 @@ struct PopoverView: View {
             HStack(spacing: 1) {
                 if settings.showCalendarWeekNumbers {
                     Text(L.t("Week"))
-                        .font(.system(size: 9, weight: .medium))
+                        .font(.system(size: 8.5, weight: .medium))
                         .foregroundStyle(.tertiary)
-                        .frame(width: 20)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(width: 24)
                 }
                 ForEach(Array(weekdays.enumerated()), id: \.offset) { _, sym in
                     Text(sym)
@@ -214,7 +223,7 @@ struct PopoverView: View {
                             Text("\(row.weekNumber)")
                                 .font(.system(size: 9.5, weight: .regular, design: .monospaced))
                                 .foregroundStyle(.tertiary)
-                                .frame(width: 20)
+                                .frame(width: 24)
                         }
 
                         ForEach(row.days) { cell in
@@ -700,6 +709,7 @@ struct PopoverView: View {
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
 
             Text(formattedTime(in: tz))
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
