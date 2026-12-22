@@ -1,0 +1,885 @@
+import AppKit
+import Combine
+import SwiftUI
+
+enum SettingsTab: String, CaseIterable, Identifiable {
+    case general
+    case menuBar
+    case calendar
+    case worldClocks
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .menuBar: return "Menu Bar"
+        case .calendar: return "Calendar"
+        case .worldClocks: return "World Clocks"
+        case .general: return "General"
+        }
+    }
+
+    var subtitleKey: String {
+        switch self {
+        case .menuBar: return "Customize what appears in the macOS menu bar."
+        case .calendar: return "Choose calendars, week layout, and event filtering."
+        case .worldClocks: return "Track live times across cities in the popover footer."
+        case .general: return "Language, appearance, startup, and app diagnostics."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .menuBar: return "clock.fill"
+        case .calendar: return "calendar"
+        case .worldClocks: return "globe"
+        case .general: return "gearshape.fill"
+        }
+    }
+
+    /// Subtle accent badge color for the sidebar icon.
+    var badgeColor: Color {
+        switch self {
+        case .menuBar: return Color(hex: 0x2F7CF6)
+        case .calendar: return Color(hex: 0xE5484D)
+        case .worldClocks: return Color(hex: 0x2E9E6B)
+        case .general: return Color(hex: 0x7A7F87)
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var settings: Settings
+    @ObservedObject var store: CalendarStore
+    @State private var selectedTab: SettingsTab = .general
+    @State private var hoveredTab: SettingsTab?
+    @State private var previewDate: Date = Date()
+    @State private var timeZoneQuery: String = ""
+
+    private let previewTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle()
+                .fill(Design.hairline)
+                .frame(width: 1)
+            detailPane
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Design.settingsSurface)
+        .ignoresSafeArea()
+        .preferredColorScheme(settings.appearance.colorScheme)
+        .onReceive(previewTimer) { tick in
+            previewDate = tick
+        }
+    }
+
+    // MARK: - Unified Translucent Sidebar
+
+    private var sidebar: some View {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+
+        return ZStack(alignment: .topLeading) {
+            SidebarMaterialView()
+                .ignoresSafeArea()
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(SettingsTab.allCases) { tab in
+                    sidebarItem(tab)
+                }
+
+                Spacer()
+
+                // Quiet version badge anchored at bottom of sidebar
+                HStack(spacing: 8) {
+                    if let icon = NSApp.applicationIconImage {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .frame(width: 22, height: 22)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Kalo")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(0.85))
+                        Text("v\(version)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 14)
+            }
+            .padding(.top, Design.sidebarTopPadding)
+            .padding(.horizontal, 10)
+        }
+        .frame(width: Design.sidebarWidth)
+    }
+
+    private func sidebarItem(_ tab: SettingsTab) -> some View {
+        let isSelected = selectedTab == tab
+        let isHovered = hoveredTab == tab
+
+        return Button {
+            selectedTab = tab
+        } label: {
+            HStack(spacing: 9) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(tab.badgeColor)
+                    Image(systemName: tab.symbol)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 21, height: 21)
+
+                Text(L.t(tab.titleKey))
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.82))
+
+                Spacer()
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .background(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? Color.primary.opacity(0.10)
+                            : (isHovered ? Color.primary.opacity(0.05) : Color.clear)
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .withoutFocusRing()
+        .onHover { hovering in
+            hoveredTab = hovering ? tab : (hoveredTab == tab ? nil : hoveredTab)
+        }
+    }
+
+    // MARK: - Detail Content Area
+
+    private var detailPane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Design.sectionSpacing) {
+                // Page header blended smoothly into the top area
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L.t(selectedTab.titleKey))
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(L.t(selectedTab.subtitleKey))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.bottom, 2)
+
+                switch selectedTab {
+                case .menuBar:
+                    menuBarTab
+                case .calendar:
+                    calendarTab
+                case .worldClocks:
+                    worldClocksTab
+                case .general:
+                    generalTab
+                }
+            }
+            .frame(maxWidth: Design.contentMaxWidth, alignment: .leading)
+            .padding(.horizontal, Design.pagePadding)
+            .padding(.top, 26)
+            .padding(.bottom, 30)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .background(ScrollViewScrollerHider())
+        }
+        .scrollIndicators(.never)
+    }
+
+    // MARK: - Menu Bar Tab
+
+    private var menuBarTab: some View {
+        let nextSummary: NextEventMenuBarSummary? = store.upNextEvent.map {
+            NextEventMenuBarSummary(title: $0.title, startDate: $0.startDate, endDate: $0.endDate)
+        }
+        let previewText = MenuBarFormatter.formatTitle(
+            date: previewDate,
+            config: settings.menuBarConfig,
+            locale: settings.effectiveLocale,
+            calendar: settings.effectiveCalendar,
+            nextEvent: nextSummary
+        )
+
+        return VStack(alignment: .leading, spacing: Design.sectionSpacing) {
+            // Live macOS Menu Bar Preview Stage
+            SettingsGroup(title: L.t("Preview")) {
+                VStack(spacing: 12) {
+                    ZStack {
+                        // Subtle wallpaper-inspired gradient backdrop
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(hex: 0x1D2538),
+                                        Color(hex: 0x2B3A55),
+                                        Color(hex: 0x1F2A3C),
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(height: 58)
+
+                        // Simulated macOS menu bar pill
+                        HStack(spacing: 5) {
+                            if let img = MenuBarFormatter.menuBarIcon(
+                                style: settings.iconStyle,
+                                date: previewDate,
+                                calendar: settings.effectiveCalendar
+                            ) {
+                                Image(nsImage: img)
+                                    .renderingMode(.template)
+                                    .foregroundStyle(.white)
+                            }
+                            if !previewText.isEmpty {
+                                Text(previewText)
+                                    .font(
+                                        settings.useMonospacedDigits
+                                            ? .system(size: 13, weight: .medium).monospacedDigit()
+                                            : .system(size: 13, weight: .medium)
+                                    )
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial.opacity(0.45), in: RoundedRectangle(cornerRadius: 5.5))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5.5)
+                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
+                        )
+                    }
+
+                    // Quick Preset Chips
+                    HStack(spacing: 6) {
+                        Text(L.t("Presets"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        presetChip(L.t("Time Only"), .timeOnly)
+                        presetChip(L.t("Date & Time Preset"), .dateAndTime)
+                        presetChip(L.t("Full with Seconds"), .fullWithSeconds)
+                        presetChip(L.t("Week & Date"), .weekAndDate)
+                    }
+                }
+                .padding(14)
+            }
+
+            // Icon & Date
+            SettingsGroup(title: L.t("Date & Time")) {
+                SettingRow(label: L.t("Icon")) {
+                    PillSegmentedControl(
+                        options: MenuBarIconStyle.allCases,
+                        selection: $settings.iconStyle,
+                        label: { L.t($0.titleKey) }
+                    )
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Date")) {
+                    SettingSwitch(isOn: $settings.showDate)
+                }
+
+                if settings.showDate {
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("Date Format")) {
+                        Picker("", selection: $settings.dateFormatStyle) {
+                            ForEach(MenuBarDateFormatStyle.allCases) { style in
+                                Text(style.sample(for: previewDate, locale: settings.effectiveLocale))
+                                    .tag(style)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 150)
+                    }
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Day of Week")) {
+                    SettingSwitch(isOn: $settings.showWeekday)
+                }
+
+                if settings.showWeekday {
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("Weekday Style")) {
+                        PillSegmentedControl(
+                            options: WeekdayStyle.allCases,
+                            selection: $settings.weekdayStyle,
+                            label: { L.t($0.titleKey) }
+                        )
+                    }
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Week Number")) {
+                    SettingSwitch(isOn: $settings.showWeekNumber)
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Time")) {
+                    SettingSwitch(isOn: $settings.showTime)
+                }
+
+                if settings.showTime {
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("24-Hour Clock")) {
+                        SettingSwitch(isOn: $settings.use24HourClock)
+                    }
+
+                    if !settings.use24HourClock {
+                        SettingsRowDivider()
+                        SettingRow(label: L.t("Show AM/PM")) {
+                            SettingSwitch(isOn: $settings.showAMPM)
+                        }
+                    }
+
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("Show Seconds")) {
+                        SettingSwitch(isOn: $settings.showSeconds)
+                    }
+
+                    SettingsRowDivider()
+                    SettingRow(
+                        label: L.t("Use Monospaced Digits"),
+                        description: L.t("Prevents menu bar items from shifting when seconds tick.")
+                    ) {
+                        SettingSwitch(isOn: $settings.useMonospacedDigits)
+                    }
+                }
+            }
+
+            // Upcoming Event in Menu Bar
+            SettingsGroup(
+                title: L.t("Upcoming Event in Menu Bar"),
+                footer: L.t("Only show events starting within 2 hours")
+            ) {
+                SettingRow(label: L.t("Show Next Event")) {
+                    SettingSwitch(isOn: $settings.showNextEventInMenuBar)
+                }
+
+                if settings.showNextEventInMenuBar {
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("Max Title Length")) {
+                        HStack(spacing: 8) {
+                            Text("\(settings.nextEventMaxLength)")
+                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, alignment: .trailing)
+                            Stepper("", value: $settings.nextEventMaxLength, in: 10...40, step: 2)
+                                .labelsHidden()
+                                .controlSize(.small)
+                        }
+                    }
+                }
+            }
+
+            // Custom Date Format
+            SettingsGroup(
+                title: L.t("Custom Format"),
+                footer: L.t("Leave empty to use the switches above.")
+            ) {
+                SettingRow(label: L.t("Format String")) {
+                    TextField(L.t("Example: EEE MMM d HH:mm:ss"), text: $settings.customFormat)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(width: 230)
+                }
+            }
+        }
+    }
+
+    private func presetChip(_ title: String, _ preset: MenuBarPreset) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.14)) {
+                settings.applyPreset(preset)
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.85))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Design.settingsControlFill)
+                )
+        }
+        .buttonStyle(.plain)
+        .withoutFocusRing()
+    }
+
+    // MARK: - Calendar Tab
+
+    private var calendarTab: some View {
+        let grouped = groupedCalendars()
+
+        return VStack(alignment: .leading, spacing: Design.sectionSpacing) {
+            // Permission Status
+            SettingsGroup(title: L.t("Calendar Access")) {
+                SettingRow(
+                    label: L.t("System Calendar Permission"),
+                    description: store.authState == .authorized
+                        ? L.t("Connected to macOS Calendar and synced accounts.")
+                        : L.t("Grant access so Kalo can show your daily events and one-click meeting join buttons.")
+                ) {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(store.authState == .authorized ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(L.t(store.authState.titleKey))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Design.settingsControlFill, in: Capsule())
+
+                        if store.authState == .notDetermined {
+                            Button(L.t("Grant Calendar Access")) {
+                                store.requestAccess()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        } else if store.authState != .authorized {
+                            Button(L.t("Open System Settings")) {
+                                store.openCalendarPrivacySettings()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+
+                        Button {
+                            store.reloadAll()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(L.t("Refresh Calendars"))
+                    }
+                }
+            }
+
+            // Meeting Reminders
+            SettingsGroup(
+                title: L.t("Meeting Reminders"),
+                footer: L.t("Floating cards appear above your current window with a live countdown and one-click Join button.")
+            ) {
+                SettingRow(
+                    label: L.t("Enable Meeting Reminders"),
+                    description: L.t("Alert before upcoming meetings start.")
+                ) {
+                    SettingSwitch(isOn: $settings.remindersEnabled)
+                }
+
+                if settings.remindersEnabled {
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("Reminder Style")) {
+                        PillSegmentedControl(
+                            options: ReminderStyle.allCases,
+                            selection: $settings.reminderStyle,
+                            label: { L.t($0.titleKey) }
+                        )
+                        .onChange(of: settings.reminderStyle) { _, newStyle in
+                            if newStyle != .floatingCard {
+                                MeetingReminderManager.shared.requestNotificationPermissionIfNeeded()
+                            }
+                        }
+                    }
+
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("Remind Before")) {
+                        PillSegmentedControl(
+                            options: ReminderLeadMinutes.allCases,
+                            selection: $settings.reminderLeadMinutes,
+                            label: { L.f("%d min", $0.rawValue) }
+                        )
+                    }
+
+                    SettingsRowDivider()
+                    SettingRow(
+                        label: L.t("Only Events with Meeting Link"),
+                        description: L.t("Skip non-meeting blocks like lunch or focus time.")
+                    ) {
+                        SettingSwitch(isOn: $settings.remindOnlyWithMeetingLink)
+                    }
+
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("Play Alert Sound")) {
+                        SettingSwitch(isOn: $settings.reminderSoundEnabled)
+                    }
+
+                    SettingsRowDivider()
+                    SettingRow(
+                        label: L.t("Test Reminder"),
+                        description: L.t("Preview how the meeting alert looks right now.")
+                    ) {
+                        Button(L.t("Preview Reminder")) {
+                            MeetingReminderManager.shared.sendPreviewReminder()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
+
+            // Display Preferences
+            SettingsGroup(title: L.t("Calendar Display")) {
+                SettingRow(label: L.t("First Day of Week")) {
+                    PillSegmentedControl(
+                        options: FirstDayOfWeekOption.allCases,
+                        selection: $settings.firstDayOfWeek,
+                        label: { L.t($0.titleKey) }
+                    )
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Week Numbers in Calendar")) {
+                    SettingSwitch(isOn: $settings.showCalendarWeekNumbers)
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show All-Day Events")) {
+                    SettingSwitch(isOn: $settings.showAllDayEvents)
+                        .onChange(of: settings.showAllDayEvents) { _, _ in store.reloadAll() }
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Declined Events")) {
+                    SettingSwitch(isOn: $settings.showDeclinedEvents)
+                        .onChange(of: settings.showDeclinedEvents) { _, _ in store.reloadAll() }
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Show World Clocks in Popover"),
+                    description: L.t("Displays a compact city clock strip at the bottom of the popover.")
+                ) {
+                    SettingSwitch(isOn: $settings.showWorldClocks)
+                }
+            }
+
+            // Calendars Selection Grouped by Source
+            SettingsGroup(title: L.t("Calendars")) {
+                if store.calendars.isEmpty {
+                    SettingRow(label: L.t("No calendars found")) {
+                        EmptyView()
+                    }
+                } else {
+                    HStack {
+                        Text(L.f("%d of %d enabled", enabledCalendarCount, store.calendars.count))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L.t("Select All")) {
+                            settings.disabledCalendarIDs.removeAll()
+                            store.reloadAll()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11.5))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+
+                    ForEach(Array(grouped.enumerated()), id: \.element.source) { groupIndex, group in
+                        if groupIndex > 0 || !store.calendars.isEmpty {
+                            SettingsRowDivider(inset: 0)
+                        }
+                        Text(group.source)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .textCase(.uppercase)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 9)
+                            .padding(.bottom, 4)
+
+                        ForEach(Array(group.calendars.enumerated()), id: \.element.id) { idx, cal in
+                            if idx > 0 {
+                                SettingsRowDivider(inset: 34)
+                            }
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color(nsColor: cal.color))
+                                    .frame(width: 9, height: 9)
+                                Text(cal.title)
+                                    .font(.system(size: 13))
+                                Spacer()
+                                SettingSwitch(isOn: Binding(
+                                    get: { settings.isCalendarEnabled(cal.id) },
+                                    set: { enabled in
+                                        settings.setCalendarEnabled(cal.id, enabled: enabled)
+                                        store.reloadAll()
+                                    }
+                                ))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8.5)
+                        }
+                    }
+                }
+            }
+
+            // Sample Events Toggle
+            SettingsGroup(title: L.t("Demo Mode")) {
+                SettingRow(
+                    label: L.t("Sample Events"),
+                    description: L.t("Use Sample Events (for testing without calendar data)")
+                ) {
+                    SettingSwitch(isOn: $settings.useSampleEvents)
+                        .onChange(of: settings.useSampleEvents) { _, _ in store.reloadAll() }
+                }
+            }
+        }
+    }
+
+    private var enabledCalendarCount: Int {
+        store.calendars.filter { settings.isCalendarEnabled($0.id) }.count
+    }
+
+    private func groupedCalendars() -> [(source: String, calendars: [CalendarSourceInfo])] {
+        var order: [String] = []
+        var map: [String: [CalendarSourceInfo]] = [:]
+        for cal in store.calendars {
+            let key = cal.sourceTitle.isEmpty ? L.t("Calendar") : cal.sourceTitle
+            if map[key] == nil { order.append(key) }
+            map[key, default: []].append(cal)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    // MARK: - World Clocks Tab
+
+    private var worldClocksTab: some View {
+        let filteredIDs = matchingTimeZones(query: timeZoneQuery)
+
+        return VStack(alignment: .leading, spacing: Design.sectionSpacing) {
+            SettingsGroup(title: L.t("Configured Time Zones")) {
+                if settings.worldClocks.isEmpty {
+                    SettingRow(label: L.t("No world clocks configured")) {
+                        EmptyView()
+                    }
+                } else {
+                    ForEach(Array(settings.worldClocks.enumerated()), id: \.element.id) { idx, clock in
+                        if idx > 0 {
+                            SettingsRowDivider()
+                        }
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(clock.displayName)
+                                    .font(.system(size: 13, weight: .medium))
+                                Text(clock.timeZoneIdentifier)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(formattedClockTime(clock.timeZone))
+                                .font(.system(size: 13, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            Button {
+                                settings.worldClocks.removeAll { $0.id == clock.id }
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.secondary.opacity(0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .withoutFocusRing()
+                            .help(L.t("Remove"))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9.5)
+                    }
+                }
+            }
+
+            SettingsGroup(title: L.t("Add Time Zone")) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    TextField(L.t("Search city or time zone…"), text: $timeZoneQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                    if !timeZoneQuery.isEmpty {
+                        Button {
+                            timeZoneQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+
+                ForEach(Array(filteredIDs.prefix(10).enumerated()), id: \.element) { _, id in
+                    SettingsRowDivider()
+                    let alreadyAdded = settings.worldClocks.contains { $0.timeZoneIdentifier == id }
+                    HStack {
+                        Text(id.replacingOccurrences(of: "_", with: " "))
+                            .font(.system(size: 12.5))
+                        Spacer()
+                        if let tz = TimeZone(identifier: id) {
+                            Text(formattedClockTime(tz))
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Button {
+                            if !alreadyAdded {
+                                let city = id.split(separator: "/").last
+                                    .map { $0.replacingOccurrences(of: "_", with: " ") } ?? id
+                                settings.worldClocks.append(WorldClockItem(timeZoneIdentifier: id, customName: city))
+                            }
+                        } label: {
+                            Image(systemName: alreadyAdded ? "checkmark" : "plus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .frame(width: 22, height: 20)
+                        }
+                        .disabled(alreadyAdded)
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7.5)
+                }
+            }
+        }
+    }
+
+    // MARK: - General Tab
+
+    private var generalTab: some View {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+
+        return VStack(alignment: .leading, spacing: Design.sectionSpacing) {
+            SettingsGroup(title: L.t("Startup & Appearance")) {
+                SettingRow(
+                    label: L.t("Launch at Login"),
+                    description: L.t("Automatically start in the menu bar when you sign in.")
+                ) {
+                    SettingSwitch(isOn: Binding(
+                        get: { settings.launchAtLogin },
+                        set: { settings.setLaunchAtLogin($0) }
+                    ))
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Appearance"),
+                    description: L.t("Applies to both the calendar popover and settings.")
+                ) {
+                    AppearanceSelector(selection: $settings.appearance)
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Language"),
+                    description: L.t("Updates interface text and date formatting immediately.")
+                ) {
+                    Picker("", selection: $settings.uiLanguage) {
+                        ForEach(L.languages, id: \.id) { lang in
+                            Text(lang.name).tag(lang.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 136)
+                }
+            }
+
+            SettingsGroup(title: L.t("Diagnostics")) {
+                SettingRow(
+                    label: L.t("Log File"),
+                    description: Log.logFileURL.path
+                ) {
+                    Button(L.t("Show in Finder")) {
+                        let url = Log.logFileURL
+                        if !FileManager.default.fileExists(atPath: url.path) {
+                            Log.info("Opened log file from Settings")
+                        }
+                        NSWorkspace.shared.activateFileViewerSelecting([url])
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            SettingsGroup(title: L.t("About")) {
+                HStack(spacing: 14) {
+                    if let icon = NSApp.applicationIconImage {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Text("Kalo")
+                                .font(.system(size: 14.5, weight: .semibold))
+                            Text(L.f("Version %@", version))
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Design.settingsControlFill, in: Capsule())
+                        }
+                        Text(L.t("A lightweight macOS menu bar clock, calendar, and one-click meeting launcher."))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Link(destination: URL(string: "https://github.com/godruoyi/Kalo")!) {
+                            Label("github.com/godruoyi/Kalo", systemImage: "arrow.up.right.square")
+                                .font(.system(size: 11))
+                        }
+                        .padding(.top, 2)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func matchingTimeZones(query: String) -> [String] {
+        let popular = [
+            "America/Los_Angeles",
+            "America/New_York",
+            "Europe/London",
+            "Europe/Berlin",
+            "Asia/Tokyo",
+            "Asia/Shanghai",
+            "Asia/Singapore",
+            "Australia/Sydney",
+            "UTC",
+        ]
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return popular }
+        return TimeZone.knownTimeZoneIdentifiers.filter {
+            $0.lowercased().replacingOccurrences(of: "_", with: " ").contains(q)
+        }
+    }
+
+    private func formattedClockTime(_ tz: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = settings.effectiveLocale
+        f.timeZone = tz
+        f.dateFormat = settings.use24HourClock ? "HH:mm" : "h:mm a"
+        return f.string(from: previewDate)
+    }
+}

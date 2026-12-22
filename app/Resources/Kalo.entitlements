@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Used for Developer ID release signing (Hardened Runtime). Only passed to codesign during
+  CI / package-release.sh re-signing; local `make build` uses a self-signed certificate
+  without Hardened Runtime and does not need this file.
+
+  Hardened Runtime blocks calendar access by default: com.apple.security.personal-information.calendars
+  must be declared, otherwise release builds silently return no EventKit calendar data.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.personal-information.calendars</key>
+    <true/>
+</dict>
+</plist>

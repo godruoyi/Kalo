@@ -1,0 +1,856 @@
+import AppKit
+import Combine
+import SwiftUI
+
+struct PopoverView: View {
+    @ObservedObject var settings: Settings
+    @ObservedObject var store: CalendarStore
+    let onOpenSettings: () -> Void
+    let onClosePopover: () -> Void
+    let onQuit: () -> Void
+
+    @State private var expandedEventID: String?
+    @State private var copiedEventID: String?
+    @State private var now: Date = Date()
+
+    // Popover shows minute-level times & countdowns — ticking every 15s avoids needless 1Hz SwiftUI diffs
+    private let clockTimer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
+
+    private var calendar: Calendar { settings.effectiveCalendar }
+    private var locale: Locale { settings.effectiveLocale }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let upNext = store.upNextEvent, upNext.meetingLink != nil {
+                upNextBanner(upNext)
+                Divider().opacity(0.6)
+            }
+
+            calendarSection
+                .padding(.horizontal, 12)
+                .padding(.top, 11)
+                .padding(.bottom, 9)
+
+            Divider().opacity(0.6)
+
+            eventsSection
+
+            if settings.showWorldClocks && !settings.worldClocks.isEmpty {
+                Divider().opacity(0.6)
+                worldClocksSection
+            }
+        }
+        .frame(width: Design.popoverWidth)
+        .preferredColorScheme(settings.appearance.colorScheme)
+        .onReceive(clockTimer) { tick in
+            now = tick
+        }
+        .onAppear {
+            now = Date()
+        }
+    }
+
+    // MARK: - Up Next Banner
+
+    private func upNextBanner(_ event: CalendarEventItem) -> some View {
+        let isNow = event.startDate <= now && event.endDate > now
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(isNow ? Color.green : Color(nsColor: event.calendarColor))
+                .frame(width: 7, height: 7)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 5) {
+                    Text(isNow ? L.t("Happening Now") : L.t("Up Next"))
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(isNow ? Color.green : Color.accentColor)
+                    Text(relativeTimeLabel(for: event))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                Text(event.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if let link = event.meetingLink {
+                Button {
+                    joinMeeting(link.url)
+                } label: {
+                    Label(L.t(link.provider.shortJoinTitleKey), systemImage: link.provider.symbolName)
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .tint(isNow ? .green : .accentColor)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8.5)
+        .background((isNow ? Color.green : Color.accentColor).opacity(0.08))
+    }
+
+    // MARK: - Calendar Month Grid
+
+    private var calendarSection: some View {
+        let rows = CalendarGridBuilder.buildMonth(for: store.displayedMonth, calendar: calendar, today: now)
+        let weekdays = CalendarGridBuilder.weekdaySymbols(calendar: calendar)
+
+        return VStack(spacing: 7) {
+            // Compact Month Header + Quiet Overflow Menu
+            HStack(spacing: 4) {
+                Text(monthTitle(for: store.displayedMonth))
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 1) {
+                    Button {
+                        store.navigateMonth(by: -1)
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 21, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(L.t("Previous Month"))
+
+                    Button {
+                        store.jumpToToday()
+                    } label: {
+                        Text(L.t("Today"))
+                            .font(.system(size: 10.5, weight: .medium))
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(Design.popoverCardFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        store.navigateMonth(by: 1)
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 21, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help(L.t("Next Month"))
+                }
+
+                Menu {
+                    Button {
+                        onOpenSettings()
+                    } label: {
+                        Label(L.t("Settings…"), systemImage: "gearshape")
+                    }
+                    .keyboardShortcut(",", modifiers: .command)
+
+                    Button {
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
+                            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+                            onClosePopover()
+                        }
+                    } label: {
+                        Label(L.t("Open Calendar App"), systemImage: "calendar")
+                    }
+
+                    Button {
+                        store.reloadAll()
+                    } label: {
+                        Label(L.t("Refresh"), systemImage: "arrow.clockwise")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        onQuit()
+                    } label: {
+                        Label(L.t("Quit Kalo"), systemImage: "power")
+                    }
+                    .keyboardShortcut("q", modifiers: .command)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 22)
+                .help(L.t("More Options"))
+            }
+
+            // Weekday Header Row
+            HStack(spacing: 1) {
+                if settings.showCalendarWeekNumbers {
+                    Text(L.t("Week"))
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 20)
+                }
+                ForEach(Array(weekdays.enumerated()), id: \.offset) { _, sym in
+                    Text(sym)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.top, 1)
+
+            // 6 Week Rows
+            VStack(spacing: 2) {
+                ForEach(rows) { row in
+                    HStack(spacing: 1) {
+                        if settings.showCalendarWeekNumbers {
+                            Text("\(row.weekNumber)")
+                                .font(.system(size: 9.5, weight: .regular, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 20)
+                        }
+
+                        ForEach(row.days) { cell in
+                            dayCellView(cell)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func dayCellView(_ cell: CalendarDayCell) -> some View {
+        let isSelected = calendar.isDate(cell.date, inSameDayAs: store.selectedDate)
+        let dots = store.dotColors(on: cell.date)
+
+        return Button {
+            store.selectDate(cell.date)
+        } label: {
+            VStack(spacing: 1.5) {
+                Text("\(cell.dayNumber)")
+                    .font(.system(size: 11.5, weight: cell.isToday || isSelected ? .semibold : .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(dayForeground(cell: cell, isSelected: isSelected))
+                    .frame(width: 24, height: 20)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(Color.accentColor)
+                        } else if cell.isToday {
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .strokeBorder(Color.accentColor, lineWidth: 1.25)
+                        }
+                    }
+
+                HStack(spacing: 2) {
+                    if dots.isEmpty {
+                        Color.clear.frame(width: 3.5, height: 3.5)
+                    } else {
+                        ForEach(Array(dots.enumerated()), id: \.offset) { _, color in
+                            Circle()
+                                .fill(isSelected ? Color.accentColor : Color(nsColor: color))
+                                .frame(width: 3.5, height: 3.5)
+                        }
+                    }
+                }
+                .frame(height: 4)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .withoutFocusRing()
+    }
+
+    private func dayForeground(cell: CalendarDayCell, isSelected: Bool) -> Color {
+        if isSelected { return .white }
+        if cell.isToday { return .accentColor }
+        if !cell.isInCurrentMonth { return Color.secondary.opacity(0.42) }
+        if cell.isWeekend { return .secondary }
+        return .primary
+    }
+
+    // MARK: - Selected Day Events + Native Group Switch Dropdown
+
+    private var calendarGroups: [(source: String, calendars: [CalendarSourceInfo])] {
+        var order: [String] = []
+        var map: [String: [CalendarSourceInfo]] = [:]
+        for cal in store.calendars {
+            let key = cal.sourceTitle.isEmpty ? L.t("Calendar") : cal.sourceTitle
+            if map[key] == nil { order.append(key) }
+            map[key, default: []].append(cal)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+
+    private var activeGroupLabel: String {
+        if let active = settings.activeCalendarGroup, !active.isEmpty {
+            return active
+        }
+        return L.t("All")
+    }
+
+    private var isGroupFiltered: Bool {
+        settings.activeCalendarGroup != nil
+    }
+
+    private var eventsSection: some View {
+        let dayEvents = store.events(on: store.selectedDate)
+        let needsScroll = dayEvents.count > 5
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Selected Day Subheader + Native Group Dropdown Menu
+            HStack(spacing: 6) {
+                Text(selectedDateHeading(for: store.selectedDate))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if settings.useSampleEvents {
+                    Button {
+                        settings.useSampleEvents = false
+                        store.reloadAll()
+                    } label: {
+                        Text(L.t("Exit Sample"))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if !store.calendars.isEmpty {
+                    calendarGroupMenu
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
+
+            if !settings.useSampleEvents && store.authState != .authorized {
+                permissionCard
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 12)
+            } else if dayEvents.isEmpty {
+                VStack(spacing: 3) {
+                    Text(L.t("No Events"))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(L.t("Enjoy your free day"))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 20)
+            } else if needsScroll {
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 5) {
+                        ForEach(dayEvents) { event in
+                            eventRow(event)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+                    .background(ScrollViewScrollerHider())
+                }
+                .scrollIndicators(.never)
+                .frame(height: 278)
+            } else {
+                VStack(spacing: 5) {
+                    ForEach(dayEvents) { event in
+                        eventRow(event)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+            }
+        }
+    }
+
+    private var calendarGroupMenu: some View {
+        let groups = calendarGroups
+        return Menu {
+            // Single-click view switch: All Calendars
+            Button {
+                settings.activeCalendarGroup = nil
+                store.reloadAll()
+            } label: {
+                if settings.activeCalendarGroup == nil {
+                    Label(L.t("All Calendars"), systemImage: "checkmark")
+                } else {
+                    Text(L.t("All Calendars"))
+                }
+            }
+
+            if groups.count > 1 {
+                Divider()
+                ForEach(groups, id: \.source) { group in
+                    Button {
+                        settings.activeCalendarGroup = group.source
+                        store.reloadAll()
+                    } label: {
+                        if settings.activeCalendarGroup == group.source {
+                            Label(group.source, systemImage: "checkmark")
+                        } else {
+                            Text(group.source)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            // Native submenu for fine-grained individual calendar toggling
+            Menu(L.t("Customize Calendars")) {
+                ForEach(groups, id: \.source) { group in
+                    Section(group.source) {
+                        ForEach(group.calendars) { cal in
+                            let enabled = settings.isCalendarEnabled(cal.id)
+                            Button {
+                                settings.setCalendarEnabled(cal.id, enabled: !enabled)
+                                store.reloadAll()
+                            } label: {
+                                if enabled {
+                                    Label(cal.title, systemImage: "checkmark")
+                                } else {
+                                    Text(cal.title)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(L.t("Manage in Settings…")) {
+                onOpenSettings()
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                Text(activeGroupLabel)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+            }
+            .foregroundStyle(isGroupFiltered ? Color.accentColor : Color.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(
+                (isGroupFiltered ? Color.accentColor.opacity(0.12) : Design.popoverCardFill),
+                in: Capsule()
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L.t("Filter Calendars"))
+    }
+
+    // MARK: - Permission Card & Event Row
+
+    private var permissionCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: store.authState == .denied ? "calendar.badge.exclamationmark" : "calendar.badge.plus")
+                    .font(.system(size: 16))
+                    .foregroundStyle(store.authState == .denied ? .orange : .accentColor)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.authState == .denied ? L.t("Calendar Access Denied") : L.t("Calendar Access Needed"))
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(
+                        store.authState == .denied
+                            ? L.t("Enable Kalo in System Settings › Privacy & Security › Calendars.")
+                            : L.t("Grant access so Kalo can show your daily events and one-click meeting join buttons.")
+                    )
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            HStack(spacing: 6) {
+                if store.authState == .denied || store.authState == .restricted {
+                    Button(L.t("Open System Settings")) {
+                        store.openCalendarPrivacySettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                } else {
+                    Button(L.t("Grant Calendar Access")) {
+                        store.requestAccess()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+
+                Button(L.t("Preview with Sample Events")) {
+                    settings.useSampleEvents = true
+                    store.reloadAll()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Design.popoverCardFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func eventRow(_ event: CalendarEventItem) -> some View {
+        let isExpanded = expandedEventID == event.id
+        let isNow = !event.isAllDay && event.startDate <= now && event.endDate > now
+        let isPast = !event.isAllDay && event.endDate <= now
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 7) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color(nsColor: event.calendarColor))
+                    .frame(width: 3, height: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(event.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .strikethrough(event.isDeclined, color: .secondary)
+                        .foregroundStyle(isPast ? .secondary : .primary)
+                        .lineLimit(isExpanded ? 3 : 1)
+
+                    HStack(spacing: 5) {
+                        Text(timeRangeText(for: event))
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+
+                        if isNow {
+                            Text(L.t("Now"))
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 0.5)
+                                .background(Color.green, in: Capsule())
+                        } else if !event.isAllDay && !isPast && calendar.isDateInToday(event.startDate) {
+                            let rel = relativeTimeLabel(for: event)
+                            if !rel.isEmpty {
+                                Text(rel)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if let link = event.meetingLink {
+                    Button {
+                        joinMeeting(link.url)
+                    } label: {
+                        Label(L.t(link.provider.shortJoinTitleKey), systemImage: link.provider.symbolName)
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                    .tint(isNow ? .green : .accentColor)
+                    .help(link.url.absoluteString)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    expandedEventID = isExpanded ? nil : event.id
+                }
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Label(event.calendarTitle, systemImage: "calendar")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+
+                        if event.attendeeCount > 0 {
+                            Label(L.f("%d attendees", event.attendeeCount), systemImage: "person.2")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let loc = event.location?.trimmingCharacters(in: .whitespacesAndNewlines), !loc.isEmpty {
+                        Label(loc, systemImage: "mappin.and.ellipse")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+
+                    if let notes = event.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                        Text(notes)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .padding(5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 4.5))
+                    }
+
+                    HStack(spacing: 6) {
+                        if let link = event.meetingLink {
+                            Button {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(link.url.absoluteString, forType: .string)
+                                copiedEventID = event.id
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                    if copiedEventID == event.id { copiedEventID = nil }
+                                }
+                            } label: {
+                                Label(
+                                    copiedEventID == event.id ? L.t("Link Copied") : L.t("Copy Meeting Link"),
+                                    systemImage: copiedEventID == event.id ? "checkmark" : "doc.on.doc"
+                                )
+                                .font(.system(size: 10))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+
+                        if !event.isSample {
+                            Button {
+                                store.openEventInCalendarApp(event)
+                                onClosePopover()
+                            } label: {
+                                Label(L.t("Open in Calendar"), systemImage: "arrow.up.forward.app")
+                                    .font(.system(size: 10))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+                .padding(.leading, 10)
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 7.5)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isNow ? Color.green.opacity(0.08) : (isExpanded ? Design.popoverCardHoverFill : Design.popoverCardFill))
+        )
+    }
+
+    // MARK: - Vertical World Clocks (1 Time Zone per Row)
+
+    @ViewBuilder
+    private var worldClocksSection: some View {
+        let rowsContent = VStack(spacing: 0) {
+            ForEach(Array(settings.worldClocks.enumerated()), id: \.element.id) { idx, clock in
+                if idx > 0 {
+                    Rectangle()
+                        .fill(Design.hairline.opacity(0.7))
+                        .frame(height: 0.5)
+                        .padding(.leading, 30)
+                }
+                worldClockRow(clock)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+
+        if settings.worldClocks.count > 4 {
+            ScrollView(.vertical, showsIndicators: false) {
+                rowsContent
+                    .background(ScrollViewScrollerHider())
+            }
+            .scrollIndicators(.never)
+            .frame(height: 116)
+        } else {
+            rowsContent
+        }
+    }
+
+    private func worldClockRow(_ clock: WorldClockItem) -> some View {
+        let tz = clock.timeZone
+        let isDaytime = isDaytimeHour(in: tz)
+
+        return HStack(spacing: 8) {
+            Image(systemName: isDaytime ? "sun.max.fill" : "moon.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(isDaytime ? Color.orange.opacity(0.85) : Color.indigo.opacity(0.75))
+                .frame(width: 14, alignment: .center)
+
+            Text(clock.displayName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.9))
+                .lineLimit(1)
+
+            Spacer(minLength: 6)
+
+            Text(worldClockMetaLabel(for: tz))
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+
+            Text(formattedTime(in: tz))
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.primary)
+                .frame(minWidth: settings.use24HourClock ? 40 : 58, alignment: .trailing)
+        }
+        .frame(height: 26)
+    }
+
+    // MARK: - Helpers
+
+    private func joinMeeting(_ url: URL) {
+        NSWorkspace.shared.open(url)
+        onClosePopover()
+    }
+
+    private func monthTitle(for date: Date) -> String {
+        PopoverFormatCache.monthTitle(for: date, locale: locale, calendar: calendar)
+    }
+
+    private func selectedDateHeading(for date: Date) -> String {
+        let formatted = PopoverFormatCache.dayHeading(for: date, locale: locale, calendar: calendar)
+
+        if calendar.isDateInToday(date) {
+            return "\(L.t("Today")) · \(formatted)"
+        } else if calendar.isDateInTomorrow(date) {
+            return "\(L.t("Tomorrow")) · \(formatted)"
+        } else if calendar.isDateInYesterday(date) {
+            return "\(L.t("Yesterday")) · \(formatted)"
+        }
+        return formatted
+    }
+
+    private func timeRangeText(for event: CalendarEventItem) -> String {
+        if event.isAllDay {
+            return L.t("All-day")
+        }
+        let f = PopoverFormatCache.timeFormatter(locale: locale, calendar: calendar, use24h: settings.use24HourClock, timeZone: .current)
+        return "\(f.string(from: event.startDate)) – \(f.string(from: event.endDate))"
+    }
+
+    private func relativeTimeLabel(for event: CalendarEventItem) -> String {
+        let diff = event.startDate.timeIntervalSince(now)
+        if diff <= 0 { return "" }
+        let minutes = Int(ceil(diff / 60))
+        if minutes < 60 {
+            return L.f("In %d min", minutes)
+        }
+        let hrs = minutes / 60
+        let mins = minutes % 60
+        if hrs > 6 { return "" }
+        if mins == 0 {
+            return L.f("In %d hr", hrs)
+        }
+        return L.f("In %d hr %d min", hrs, mins)
+    }
+
+    private func isDaytimeHour(in tz: TimeZone) -> Bool {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let hour = cal.component(.hour, from: now)
+        return hour >= 6 && hour < 18
+    }
+
+    private func formattedTime(in tz: TimeZone) -> String {
+        let f = PopoverFormatCache.timeFormatter(locale: locale, calendar: calendar, use24h: settings.use24HourClock, timeZone: tz)
+        return f.string(from: now)
+    }
+
+    private func worldClockMetaLabel(for tz: TimeZone) -> String {
+        let diffSeconds = tz.secondsFromGMT(for: now) - TimeZone.current.secondsFromGMT(for: now)
+        let hours = diffSeconds / 3600
+        let offsetStr: String
+        if hours == 0 {
+            offsetStr = "0h"
+        } else if hours > 0 {
+            offsetStr = "+\(hours)h"
+        } else {
+            offsetStr = "\(hours)h"
+        }
+
+        var localCal = Calendar(identifier: .gregorian)
+        localCal.timeZone = .current
+        var remoteCal = Calendar(identifier: .gregorian)
+        remoteCal.timeZone = tz
+
+        let localDay = localCal.dateComponents([.year, .month, .day], from: now)
+        let remoteDay = remoteCal.dateComponents([.year, .month, .day], from: now)
+
+        if let ld = localCal.date(from: localDay), let rd = localCal.date(from: remoteDay) {
+            let dayDiff = localCal.dateComponents([.day], from: ld, to: rd).day ?? 0
+            if dayDiff < 0 {
+                return "\(L.t("Yesterday")) · \(offsetStr)"
+            } else if dayDiff > 0 {
+                return "\(L.t("Tomorrow")) · \(offsetStr)"
+            }
+        }
+        return offsetStr
+    }
+}
+
+@MainActor
+private enum PopoverFormatCache {
+    private static var monthFormatters: [String: DateFormatter] = [:]
+    private static var headingFormatters: [String: DateFormatter] = [:]
+    private static var timeFormatters: [String: DateFormatter] = [:]
+
+    static func monthTitle(for date: Date, locale: Locale, calendar: Calendar) -> String {
+        let key = locale.identifier
+        let f: DateFormatter
+        if let cached = monthFormatters[key] {
+            f = cached
+        } else {
+            let nf = DateFormatter()
+            nf.locale = locale
+            nf.setLocalizedDateFormatFromTemplate("yMMMM")
+            monthFormatters[key] = nf
+            f = nf
+        }
+        f.calendar = calendar
+        return f.string(from: date)
+    }
+
+    static func dayHeading(for date: Date, locale: Locale, calendar: Calendar) -> String {
+        let key = locale.identifier
+        let f: DateFormatter
+        if let cached = headingFormatters[key] {
+            f = cached
+        } else {
+            let nf = DateFormatter()
+            nf.locale = locale
+            nf.setLocalizedDateFormatFromTemplate("EEEMMMd")
+            headingFormatters[key] = nf
+            f = nf
+        }
+        f.calendar = calendar
+        return f.string(from: date)
+    }
+
+    static func timeFormatter(locale: Locale, calendar: Calendar, use24h: Bool, timeZone: TimeZone) -> DateFormatter {
+        let key = "\(locale.identifier)|\(use24h)|\(timeZone.identifier)"
+        if let cached = timeFormatters[key] {
+            cached.calendar = calendar
+            return cached
+        }
+        let f = DateFormatter()
+        f.locale = locale
+        f.calendar = calendar
+        f.timeZone = timeZone
+        f.dateFormat = use24h ? "HH:mm" : "h:mm a"
+        timeFormatters[key] = f
+        return f
+    }
+}
