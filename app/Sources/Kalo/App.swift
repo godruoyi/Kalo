@@ -78,6 +78,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         updateStatusItem()
         startClockTimer()
+
+        Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            Updater.shared.checkIfDue()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -157,6 +162,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let settingsItem = NSMenuItem(title: L.t("Settings…"), action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         contextMenu.addItem(settingsItem)
+
+        let updateItem = NSMenuItem(title: L.t("Check for Updates…"), action: #selector(checkForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        contextMenu.addItem(updateItem)
 
         contextMenu.addItem(NSMenuItem.separator())
 
@@ -321,6 +330,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         // Refresh EventKit asynchronously in the background if stale (> 15s)
         CalendarStore.shared.reloadIfStale(maxAge: 15)
+        // Throttled silent background check for newer GitHub Releases (60s cooldown)
+        Updater.shared.checkIfDue(minInterval: 60)
     }
 
     private func closePopover() {
@@ -365,6 +376,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func openSettings() {
         closePopover()
         SettingsWindowController.shared.show()
+    }
+
+    @objc private func checkForUpdates() {
+        closePopover()
+        SettingsWindowController.shared.showGeneralTab()
+        Updater.shared.checkNow()
     }
 
     @objc private func quitApp() {

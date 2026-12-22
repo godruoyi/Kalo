@@ -51,6 +51,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var store: CalendarStore
+    @ObservedObject private var updater = Updater.shared
     @State private var selectedTab: SettingsTab
     @State private var hoveredTab: SettingsTab?
     @State private var previewDate: Date = Date()
@@ -78,6 +79,9 @@ struct SettingsView: View {
         .preferredColorScheme(settings.appearance.colorScheme)
         .onReceive(previewTimer) { tick in
             previewDate = tick
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .kaloSelectGeneralSettingsTab)) { _ in
+            selectedTab = .general
         }
     }
 
@@ -146,6 +150,12 @@ struct SettingsView: View {
                     .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.82))
 
                 Spacer()
+
+                if tab == .general && updater.state.availableUpdate != nil {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 7, height: 7)
+                }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6.5)
@@ -856,7 +866,82 @@ struct SettingsView: View {
                     Spacer()
                 }
                 .padding(14)
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Automatically Check for Updates"),
+                    description: L.t("Silently check GitHub Releases in the background.")
+                ) {
+                    SettingSwitch(isOn: $settings.autoCheckUpdates)
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Software Update"),
+                    description: updateStatusDescription
+                ) {
+                    updateActionControl
+                }
             }
+        }
+    }
+
+    private var updateStatusDescription: String {
+        switch updater.state {
+        case .idle:
+            return L.t("Signed & notarized releases from GitHub.")
+        case .checking:
+            return L.t("Checking for updates…")
+        case .upToDate:
+            return L.t("Kalo is up to date.")
+        case .available(let info):
+            return L.f("Version %@ is ready to install.", info.version)
+        case .downloading(let info, let progress):
+            return L.f("Downloading v%@ (%d%%)…", info.version, Int(progress * 100))
+        case .verifying(let info):
+            return L.f("Verifying signature for v%@…", info.version)
+        case .installing(let info):
+            return L.f("Installing v%@ and relaunching…", info.version)
+        case .error(let message):
+            return message
+        }
+    }
+
+    @ViewBuilder
+    private var updateActionControl: some View {
+        switch updater.state {
+        case .idle, .upToDate, .error:
+            Button(L.t("Check for Updates")) {
+                updater.checkNow()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+        case .checking:
+            ProgressView()
+                .controlSize(.small)
+
+        case .available(let info):
+            HStack(spacing: 8) {
+                if let releaseURL = info.releaseURL {
+                    Link(L.t("Release Notes"), destination: releaseURL)
+                        .font(.system(size: 11.5))
+                }
+                Button(L.f("Update to v%@", info.version)) {
+                    updater.installAvailableUpdate()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+
+        case .downloading(_, let progress):
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+                .frame(width: 96)
+
+        case .verifying, .installing:
+            ProgressView()
+                .controlSize(.small)
         }
     }
 

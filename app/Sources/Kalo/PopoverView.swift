@@ -5,6 +5,7 @@ import SwiftUI
 struct PopoverView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var store: CalendarStore
+    @ObservedObject private var updater = Updater.shared
     let onOpenSettings: () -> Void
     let onClosePopover: () -> Void
     let onQuit: () -> Void
@@ -38,6 +39,11 @@ struct PopoverView: View {
             if settings.showWorldClocks && !settings.worldClocks.isEmpty {
                 Divider().opacity(0.6)
                 worldClocksSection
+            }
+
+            if updater.state.availableUpdate != nil {
+                Divider().opacity(0.6)
+                updateBannerSection
             }
         }
         .frame(width: Design.popoverWidth)
@@ -159,6 +165,14 @@ struct PopoverView: View {
                         Label(L.t("Settings…"), systemImage: "gearshape")
                     }
                     .keyboardShortcut(",", modifiers: .command)
+
+                    Button {
+                        onClosePopover()
+                        SettingsWindowController.shared.showGeneralTab()
+                        Updater.shared.checkNow()
+                    } label: {
+                        Label(L.t("Check for Updates…"), systemImage: "arrow.down.circle")
+                    }
 
                     Button {
                         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
@@ -717,6 +731,86 @@ struct PopoverView: View {
                 .frame(minWidth: settings.use24HourClock ? 40 : 58, alignment: .trailing)
         }
         .frame(height: 26)
+    }
+
+    // MARK: - Software Update Strip
+
+    @ViewBuilder
+    private var updateBannerSection: some View {
+        switch updater.state {
+        case .available(let info):
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L.t("Update Available"))
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("v\(info.version)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    updater.installAvailableUpdate()
+                } label: {
+                    Text(L.t("Update"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .withoutFocusRing()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.accentColor.opacity(0.08))
+
+        case .downloading(let info, let progress):
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(L.f("Downloading v%@…", info.version))
+                        .font(.system(size: 10.5, weight: .medium))
+                    Spacer()
+                    Text("\(Int(progress * 100))%")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+        case .verifying(let info):
+            HStack(spacing: 7) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(L.f("Verifying v%@…", info.version))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+        case .installing(let info):
+            HStack(spacing: 7) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(L.f("Installing v%@…", info.version))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+
+        default:
+            EmptyView()
+        }
     }
 
     // MARK: - Helpers

@@ -112,11 +112,37 @@ jobs:
           pattern: Kalo-darwin-*
           merge-multiple: true
 
-      - name: Checksums
+      - name: Generate latest.json & checksums
+        env:
+          VERSION: ${{ needs.prep.outputs.version }}
+          TAG: ${{ needs.prep.outputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum * > SHA256SUMS
+          ARM64_SHA="$(sha256sum Kalo-darwin-arm64.zip | awk '{print $1}')"
+          AMD64_SHA="$(sha256sum Kalo-darwin-amd64.zip | awk '{print $1}')"
+          PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          cat > latest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "tag": "${TAG}",
+            "publishedAt": "${PUBLISHED_AT}",
+            "releaseURL": "https://github.com/${REPO}/releases/tag/${TAG}",
+            "archives": {
+              "arm64": {
+                "url": "https://github.com/${REPO}/releases/download/${TAG}/Kalo-darwin-arm64.zip",
+                "sha256": "${ARM64_SHA}"
+              },
+              "amd64": {
+                "url": "https://github.com/${REPO}/releases/download/${TAG}/Kalo-darwin-amd64.zip",
+                "sha256": "${AMD64_SHA}"
+              }
+            }
+          }
+          EOF
+          sha256sum Kalo-darwin-* latest.json > SHA256SUMS
+          cat latest.json
           ls -la
 
       - name: Create GitHub Release

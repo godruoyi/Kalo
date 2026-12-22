@@ -1,0 +1,561 @@
+import AppKit
+import CryptoKit
+import Foundation
+
+// MARK: - Semantic Versioning & Update Manifest
+
+struct SemVer: Comparable, Equatable, CustomStringConvertible {
+    let major: Int
+    let minor: Int
+    let patch: Int
+
+    init?(_ raw: String) {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("v") || s.hasPrefix("V") {
+            s.removeFirst()
+        }
+        if let cut = s.firstIndex(where: { $0 == "-" || $0 == "+" }) {
+            s = String(s[..<cut])
+        }
+        let parts = s.split(separator: ".")
+        guard parts.count >= 2 && parts.count <= 3 else { return nil }
+        guard let maj = Int(parts[0]), let min = Int(parts[1]), maj >= 0, min >= 0 else { return nil }
+        let pat: Int
+        if parts.count == 3 {
+            guard let p = Int(parts[2]), p >= 0 else { return nil }
+            pat = p
+        } else {
+            pat = 0
+        }
+        self.major = maj
+        self.minor = min
+        self.patch = pat
+    }
+
+    var description: String { "\(major).\(minor).\(patch)" }
+
+    static func < (lhs: SemVer, rhs: SemVer) -> Bool {
+        if lhs.major != rhs.major { return lhs.major < rhs.major }
+        if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
+        return lhs.patch < rhs.patch
+    }
+}
+
+struct UpdateManifest: Codable, Equatable {
+    struct Archive: Codable, Equatable {
+        let url: String
+        let sha256: String
+    }
+
+    let version: String
+    let tag: String
+    let publishedAt: String?
+    let releaseURL: String?
+    let archives: [String: Archive]
+}
+
+struct UpdateInfo: Equatable {
+    let version: String
+    let tag: String
+    let downloadURL: URL
+    let sha256: String
+    let releaseURL: URL?
+}
+
+enum UpdateState: Equatable {
+    case idle
+    case checking
+    case upToDate(checkedAt: Date)
+    case available(UpdateInfo)
+    case downloading(UpdateInfo, progress: Double)
+    case verifying(UpdateInfo)
+    case installing(UpdateInfo)
+    case error(String)
+
+    var availableUpdate: UpdateInfo? {
+        switch self {
+        case .available(let info), .downloading(let info, _), .verifying(let info), .installing(let info):
+            return info
+        default:
+            return nil
+        }
+    }
+
+    var isBusy: Bool {
+        switch self {
+        case .checking, .downloading, .verifying, .installing:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+enum UpdatePolicy {
+    static var currentArch: String {
+        #if arch(arm64)
+        return "arm64"
+        #else
+        return "amd64"
+        #endif
+    }
+
+    static func isNewerVersion(remote: String, current: String) -> Bool {
+        guard let r = SemVer(remote), let c = SemVer(current) else { return false }
+        return r > c
+    }
+
+    static func isTrustedDownloadURL(_ url: URL, allowCustomOverride: Bool = false) -> Bool {
+        if allowCustomOverride {
+            return url.scheme == "https" || url.scheme == "http" || url.isFileURL
+        }
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "github.com"
+            || host == "objects.githubusercontent.com"
+            || host == "release-assets.githubusercontent.com"
+            || host.hasSuffix(".githubusercontent.com")
+    }
+
+    static func isValidSHA256Hex(_ hex: String) -> Bool {
+        let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count == 64 else { return false }
+        return trimmed.allSatisfy { $0.isHexDigit }
+    }
+
+    static func computeSHA256(fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = handle.readData(ofLength: 65_536)
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - In-App Updater
+
+@MainActor
+final class Updater: ObservableObject {
+    static let shared = Updater()
+
+    static let defaultManifestURL = URL(string: "https://github.com/godruoyi/Kalo/releases/latest/download/latest.json")!
+
+    @Published private(set) var state: UpdateState = .idle
+
+    private var lastCheckDate: Date?
+    private var activeTask: Task<Void, Never>?
+
+    var currentVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1"
+    }
+
+    var currentBundleID: String {
+        Bundle.main.bundleIdentifier ?? "com.godruoyi.kalo"
+    }
+
+    private var customOverrideURL: URL? {
+        guard let raw = ProcessInfo.processInfo.environment["KALO_UPDATE_URL"], !raw.isEmpty else {
+            return nil
+        }
+        return URL(string: raw)
+    }
+
+    private var manifestURL: URL {
+        customOverrideURL ?? Self.defaultManifestURL
+    }
+
+    /// Throttled silent check invoked on app startup and popover open.
+    func checkIfDue(minInterval: TimeInterval = 60) {
+        guard Settings.shared.autoCheckUpdates else { return }
+        guard !state.isBusy else { return }
+        if case .available = state { return }
+        if let last = lastCheckDate, Date().timeIntervalSince(last) < minInterval {
+            return
+        }
+        checkNow(silent: true)
+    }
+
+    /// Manually or silently check the release manifest for a newer version.
+    func checkNow(silent: Bool = false) {
+        guard !state.isBusy else { return }
+        lastCheckDate = Date()
+
+        let previousState = state
+        if !silent {
+            state = .checking
+        }
+
+        let url = manifestURL
+        let allowOverride = customOverrideURL != nil
+        let installedVersion = currentVersion
+        let arch = UpdatePolicy.currentArch
+
+        activeTask?.cancel()
+        activeTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                request.setValue("Kalo/\(installedVersion)", forHTTPHeaderField: "User-Agent")
+
+                let (data, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    throw UpdateError.httpStatus(http.statusCode)
+                }
+
+                let manifest = try JSONDecoder().decode(UpdateManifest.self, from: data)
+                guard UpdatePolicy.isNewerVersion(remote: manifest.version, current: installedVersion) else {
+                    self.state = .upToDate(checkedAt: Date())
+                    return
+                }
+
+                guard let archive = manifest.archives[arch],
+                      let downloadURL = URL(string: archive.url),
+                      UpdatePolicy.isTrustedDownloadURL(downloadURL, allowCustomOverride: allowOverride),
+                      UpdatePolicy.isValidSHA256Hex(archive.sha256)
+                else {
+                    throw UpdateError.invalidManifest
+                }
+
+                let releaseURL = manifest.releaseURL.flatMap(URL.init(string:))
+                let info = UpdateInfo(
+                    version: manifest.version,
+                    tag: manifest.tag,
+                    downloadURL: downloadURL,
+                    sha256: archive.sha256.lowercased(),
+                    releaseURL: releaseURL
+                )
+                Log.info("Update available: v\(info.version) (current: v\(installedVersion))")
+                self.state = .available(info)
+            } catch is CancellationError {
+                if !silent { self.state = previousState }
+            } catch {
+                Log.error("Update check failed: \(error.localizedDescription)")
+                if silent {
+                    self.state = previousState
+                } else {
+                    self.state = .error(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// Downloads, verifies (SHA-256 + code signature + Team ID + Gatekeeper + anti-downgrade),
+    /// atomically swaps the running `.app` bundle, and relaunches Kalo.
+    func installAvailableUpdate() {
+        guard case .available(let info) = state else { return }
+
+        let targetAppURL = Bundle.main.bundleURL.standardizedFileURL
+        guard targetAppURL.pathExtension == "app" else {
+            state = .error(L.t("Updates can only be installed when running from a packaged Kalo.app bundle."))
+            return
+        }
+
+        let parentDir = targetAppURL.deletingLastPathComponent()
+        guard FileManager.default.isWritableFile(atPath: parentDir.path) else {
+            state = .error(L.t("Cannot update Kalo in this read-only location. Move Kalo.app to Applications first."))
+            return
+        }
+
+        let expectedBundleID = currentBundleID
+        let installedVersion = currentVersion
+
+        state = .downloading(info, progress: 0)
+        activeTask?.cancel()
+        activeTask = Task { [weak self] in
+            guard let self else { return }
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kalo-update-\(UUID().uuidString)", isDirectory: true)
+            let zipURL = tempDir.appendingPathComponent("update.zip")
+            let extractDir = tempDir.appendingPathComponent("extracted", isDirectory: true)
+
+            do {
+                try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+                // 1. Stream archive to disk while computing SHA-256 incrementally.
+                var request = URLRequest(url: info.downloadURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+                request.setValue("Kalo/\(installedVersion)", forHTTPHeaderField: "User-Agent")
+
+                let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    throw UpdateError.httpStatus(http.statusCode)
+                }
+
+                let expectedBytes = max(response.expectedContentLength, 0)
+                FileManager.default.createFile(atPath: zipURL.path, contents: nil)
+                let handle = try FileHandle(forWritingTo: zipURL)
+                var hasher = SHA256()
+                var buffer = Data()
+                buffer.reserveCapacity(65_536)
+                var receivedBytes: Int64 = 0
+                var lastReportedProgress: Double = 0
+
+                do {
+                    for try await byte in bytes {
+                        buffer.append(byte)
+                        if buffer.count >= 65_536 {
+                            try handle.write(contentsOf: buffer)
+                            hasher.update(data: buffer)
+                            receivedBytes += Int64(buffer.count)
+                            buffer.removeAll(keepingCapacity: true)
+                            if expectedBytes > 0 {
+                                let progress = min(Double(receivedBytes) / Double(expectedBytes), 1.0)
+                                if progress - lastReportedProgress >= 0.02 || progress >= 1.0 {
+                                    lastReportedProgress = progress
+                                    self.state = .downloading(info, progress: progress)
+                                }
+                            }
+                        }
+                    }
+                    if !buffer.isEmpty {
+                        try handle.write(contentsOf: buffer)
+                        hasher.update(data: buffer)
+                        receivedBytes += Int64(buffer.count)
+                    }
+                    try handle.close()
+                } catch {
+                    try? handle.close()
+                    throw error
+                }
+
+                // 2. Verify SHA-256 checksum.
+                self.state = .verifying(info)
+                let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+                guard digest.lowercased() == info.sha256.lowercased() else {
+                    throw UpdateError.checksumMismatch
+                }
+
+                // 3. Unpack and verify bundle metadata, code signature, Team ID, and Gatekeeper off-main.
+                let newAppURL = try await Task.detached(priority: .userInitiated) {
+                    try Self.unpackAndVerify(
+                        zipURL: zipURL,
+                        extractDir: extractDir,
+                        currentAppURL: targetAppURL,
+                        expectedBundleID: expectedBundleID,
+                        installedVersion: installedVersion
+                    )
+                }.value
+
+                // 4. Launch detached atomic swapper with rollback, then terminate current instance.
+                self.state = .installing(info)
+                Log.info("Verified update v\(info.version); launching atomic installer")
+                try Self.launchAtomicSwapAndRelaunch(
+                    oldPID: ProcessInfo.processInfo.processIdentifier,
+                    targetAppURL: targetAppURL,
+                    newAppURL: newAppURL,
+                    tempDir: tempDir
+                )
+                NSApp.terminate(nil)
+            } catch is CancellationError {
+                try? FileManager.default.removeItem(at: tempDir)
+                self.state = .available(info)
+            } catch {
+                try? FileManager.default.removeItem(at: tempDir)
+                Log.error("Update installation failed: \(error.localizedDescription)")
+                self.state = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Verification & Atomic Install Helpers
+
+    nonisolated private static func unpackAndVerify(
+        zipURL: URL,
+        extractDir: URL,
+        currentAppURL: URL,
+        expectedBundleID: String,
+        installedVersion: String
+    ) throws -> URL {
+        try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
+
+        let unzip = try runProcess("/usr/bin/ditto", arguments: ["-x", "-k", zipURL.path, extractDir.path])
+        guard unzip.exitCode == 0 else {
+            throw UpdateError.extractFailed(unzip.stderr)
+        }
+
+        let candidateApp = extractDir.appendingPathComponent("Kalo.app")
+        guard FileManager.default.fileExists(atPath: candidateApp.path) else {
+            throw UpdateError.missingAppBundle
+        }
+
+        // Verify Bundle ID and anti-downgrade version from Info.plist.
+        let plistURL = candidateApp.appendingPathComponent("Contents/Info.plist")
+        guard let plistData = try? Data(contentsOf: plistURL),
+              let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any],
+              let bundleID = plist["CFBundleIdentifier"] as? String,
+              let newVersion = plist["CFBundleShortVersionString"] as? String
+        else {
+            throw UpdateError.invalidBundleMetadata
+        }
+
+        guard bundleID == expectedBundleID else {
+            throw UpdateError.bundleIDMismatch(expected: expectedBundleID, actual: bundleID)
+        }
+
+        guard UpdatePolicy.isNewerVersion(remote: newVersion, current: installedVersion) else {
+            throw UpdateError.downgradeRejected(newVersion: newVersion, currentVersion: installedVersion)
+        }
+
+        // Verify code signature integrity.
+        let verify = try runProcess("/usr/bin/codesign", arguments: ["--verify", "--deep", "--strict", candidateApp.path])
+        guard verify.exitCode == 0 else {
+            throw UpdateError.signatureInvalid(verify.stderr)
+        }
+
+        // Enforce matching Apple Team ID and Gatekeeper assessment when running a Developer ID signed build.
+        let currentTeam = extractTeamIdentifier(for: currentAppURL)
+        let newTeam = extractTeamIdentifier(for: candidateApp)
+        if let currentTeam, !currentTeam.isEmpty {
+            guard newTeam == currentTeam else {
+                throw UpdateError.teamIDMismatch(expected: currentTeam, actual: newTeam ?? "none")
+            }
+            let spctl = try runProcess("/usr/sbin/spctl", arguments: ["--assess", "--type", "execute", candidateApp.path])
+            guard spctl.exitCode == 0 else {
+                throw UpdateError.gatekeeperRejected(spctl.stderr)
+            }
+        }
+
+        return candidateApp
+    }
+
+    nonisolated private static func extractTeamIdentifier(for appURL: URL) -> String? {
+        guard let res = try? runProcess("/usr/bin/codesign", arguments: ["-dvvv", appURL.path]) else {
+            return nil
+        }
+        let combined = res.stdout + "\n" + res.stderr
+        for line in combined.split(separator: "\n") {
+            if line.hasPrefix("TeamIdentifier=") {
+                let value = String(line.dropFirst("TeamIdentifier=".count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if value.isEmpty || value == "not set" {
+                    return nil
+                }
+                return value
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func launchAtomicSwapAndRelaunch(
+        oldPID: Int32,
+        targetAppURL: URL,
+        newAppURL: URL,
+        tempDir: URL
+    ) throws {
+        let scriptURL = tempDir.appendingPathComponent("apply-update.sh")
+        let script = """
+        #!/bin/sh
+        set -eu
+        OLD_PID="$1"
+        TARGET_APP="$2"
+        NEW_APP="$3"
+        TEMP_DIR="$4"
+        BACKUP_APP="${TARGET_APP}.backup.${OLD_PID}"
+
+        # Wait up to 15 seconds for the running Kalo instance to exit cleanly.
+        i=0
+        while kill -0 "$OLD_PID" 2>/dev/null && [ "$i" -lt 150 ]; do
+          sleep 0.1
+          i=$((i + 1))
+        done
+
+        # Atomic backup -> replace, with automatic rollback on failure.
+        rm -rf "$BACKUP_APP"
+        mv "$TARGET_APP" "$BACKUP_APP"
+
+        if /usr/bin/ditto "$NEW_APP" "$TARGET_APP"; then
+          /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+          rm -rf "$BACKUP_APP"
+        else
+          rm -rf "$TARGET_APP"
+          mv "$BACKUP_APP" "$TARGET_APP"
+        fi
+
+        /usr/bin/open -n "$TARGET_APP"
+        rm -rf "$TEMP_DIR"
+        """
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = [scriptURL.path, "\(oldPID)", targetAppURL.path, newAppURL.path, tempDir.path]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+    }
+
+    private struct ProcessResult {
+        let exitCode: Int32
+        let stdout: String
+        let stderr: String
+    }
+
+    nonisolated private static func runProcess(_ executablePath: String, arguments: [String]) throws -> ProcessResult {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executablePath)
+        proc.arguments = arguments
+
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
+        try proc.run()
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+
+        return ProcessResult(
+            exitCode: proc.terminationStatus,
+            stdout: String(data: outData, encoding: .utf8) ?? "",
+            stderr: String(data: errData, encoding: .utf8) ?? ""
+        )
+    }
+}
+
+enum UpdateError: LocalizedError {
+    case httpStatus(Int)
+    case invalidManifest
+    case checksumMismatch
+    case extractFailed(String)
+    case missingAppBundle
+    case invalidBundleMetadata
+    case bundleIDMismatch(expected: String, actual: String)
+    case downgradeRejected(newVersion: String, currentVersion: String)
+    case signatureInvalid(String)
+    case teamIDMismatch(expected: String, actual: String)
+    case gatekeeperRejected(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .httpStatus(let code):
+            return L.f("Update server returned HTTP %d.", code)
+        case .invalidManifest:
+            return L.t("Update metadata is invalid or missing an archive for this Mac.")
+        case .checksumMismatch:
+            return L.t("Downloaded update failed SHA-256 verification.")
+        case .extractFailed:
+            return L.t("Failed to extract the downloaded update archive.")
+        case .missingAppBundle:
+            return L.t("Downloaded archive does not contain Kalo.app.")
+        case .invalidBundleMetadata:
+            return L.t("Downloaded app bundle is missing required version metadata.")
+        case .bundleIDMismatch:
+            return L.t("Downloaded app bundle identifier does not match Kalo.")
+        case .downgradeRejected:
+            return L.t("Downloaded version is not newer than the currently installed version.")
+        case .signatureInvalid:
+            return L.t("Downloaded app failed code signature verification.")
+        case .teamIDMismatch:
+            return L.t("Downloaded app was signed by a different Developer Team.")
+        case .gatekeeperRejected:
+            return L.t("Downloaded app did not pass macOS Gatekeeper verification.")
+        }
+    }
+}

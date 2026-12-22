@@ -164,6 +164,7 @@ final class Settings: ObservableObject {
             NSApp?.appearance = appearance.nsAppearance
         }
     }
+    @Published var autoCheckUpdates: Bool { didSet { save(autoCheckUpdates, "autoCheckUpdates") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -216,6 +217,7 @@ final class Settings: ObservableObject {
         }
 
         self.appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        self.autoCheckUpdates = defaults.object(forKey: "autoCheckUpdates") as? Bool ?? true
     }
 
     var menuBarConfig: MenuBarConfig {

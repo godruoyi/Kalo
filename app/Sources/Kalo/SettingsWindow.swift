@@ -48,9 +48,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func showGeneralTab() {
+        show()
+        NotificationCenter.default.post(name: .kaloSelectGeneralSettingsTab, object: nil)
+    }
+
     func applyAppearance(_ appearance: NSAppearance?) {
         window?.appearance = appearance
     }
 
     func windowWillClose(_ notification: Notification) {}
+}
+
+extension Notification.Name {
+    static let kaloSelectGeneralSettingsTab = Notification.Name("KaloSelectGeneralSettingsTab")
 }

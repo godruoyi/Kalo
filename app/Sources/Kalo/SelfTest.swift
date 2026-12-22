@@ -13,6 +13,7 @@ enum SelfTest {
         testMeetingLinkParser()
         testCalendarGridBuilder()
         testMeetingReminderPolicy()
+        testUpdater()
 
         print("\nSelfTest summary: \(passed) passed, \(failed) failed")
         return failed == 0
@@ -288,6 +289,78 @@ enum SelfTest {
             ),
             "Skips already-notified event"
         )
+    }
+
+    private static func testUpdater() {
+        // SemVer parsing and comparison
+        expect(SemVer("0.0.1")! < SemVer("0.0.2")!, "0.0.1 < 0.0.2")
+        expect(SemVer("v0.0.9")! < SemVer("0.1.0")!, "v0.0.9 < 0.1.0")
+        expect(SemVer("0.9.9")! < SemVer("1.0.0")!, "0.9.9 < 1.0.0")
+        expectEqual(SemVer("v1.2.3-beta.1"), SemVer("1.2.3"), "Strips v prefix and prerelease tag")
+        expect(SemVer("invalid") == nil, "Rejects invalid SemVer")
+
+        // Anti-downgrade version policy
+        expect(UpdatePolicy.isNewerVersion(remote: "0.0.2", current: "0.0.1"), "Accepts newer patch version")
+        expect(!UpdatePolicy.isNewerVersion(remote: "0.0.1", current: "0.0.1"), "Rejects identical version")
+        expect(!UpdatePolicy.isNewerVersion(remote: "0.0.1", current: "0.0.2"), "Rejects downgrade")
+
+        // Trusted download URL validation
+        expect(
+            UpdatePolicy.isTrustedDownloadURL(URL(string: "https://github.com/godruoyi/Kalo/releases/download/v0.0.2/Kalo-darwin-arm64.zip")!),
+            "Allows official GitHub release HTTPS URL"
+        )
+        expect(
+            UpdatePolicy.isTrustedDownloadURL(URL(string: "https://objects.githubusercontent.com/github-production-release-asset/123")!),
+            "Allows GitHub CDN HTTPS URL"
+        )
+        expect(
+            !UpdatePolicy.isTrustedDownloadURL(URL(string: "http://github.com/godruoyi/Kalo/releases/download/v0.0.2/Kalo.zip")!),
+            "Rejects non-HTTPS URL"
+        )
+        expect(
+            !UpdatePolicy.isTrustedDownloadURL(URL(string: "https://evil.example.com/Kalo.zip")!),
+            "Rejects untrusted download host"
+        )
+
+        // SHA-256 validation & digest computation
+        expect(
+            UpdatePolicy.isValidSHA256Hex("5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"),
+            "Validates 64-char SHA-256 hex"
+        )
+        expect(!UpdatePolicy.isValidSHA256Hex("abc123"), "Rejects short hash")
+
+        let tmpFile = FileManager.default.temporaryDirectory.appendingPathComponent("kalo-selftest-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: tmpFile) }
+        try? Data("hello\n".utf8).write(to: tmpFile)
+        let computed = try? UpdatePolicy.computeSHA256(fileURL: tmpFile)
+        expectEqual(
+            computed,
+            "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+            "Computes exact SHA-256 digest"
+        )
+
+        // Manifest decoding matching app-release.yml latest.json format
+        let sampleJSON = """
+        {
+          "version": "0.0.2",
+          "tag": "v0.0.2",
+          "publishedAt": "2026-12-22T08:00:00Z",
+          "releaseURL": "https://github.com/godruoyi/Kalo/releases/tag/v0.0.2",
+          "archives": {
+            "arm64": {
+              "url": "https://github.com/godruoyi/Kalo/releases/download/v0.0.2/Kalo-darwin-arm64.zip",
+              "sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+            },
+            "amd64": {
+              "url": "https://github.com/godruoyi/Kalo/releases/download/v0.0.2/Kalo-darwin-amd64.zip",
+              "sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03"
+            }
+          }
+        }
+        """
+        let manifest = try? JSONDecoder().decode(UpdateManifest.self, from: Data(sampleJSON.utf8))
+        expectEqual(manifest?.version, "0.0.2", "Decodes manifest version")
+        expect(manifest?.archives[UpdatePolicy.currentArch] != nil, "Manifest contains archive for current arch")
     }
 }
 #endif

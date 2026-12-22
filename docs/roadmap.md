@@ -3,10 +3,7 @@
 ## Backlog
 
 ### 1. In-App Auto-Update
-- **Status**: Planned (public repository `https://github.com/godruoyi/Kalo` can host `latest.json` and archives via GitHub Releases).
-- **Design**:
-  - `Updater.swift` + `AutoUpdateScheduler.swift`: throttled update check (60s cooldown) when opening the menu bar popover, plus a manual check button under *Settings › General › About*.
-  - Verification pipeline: stream architecture-matched `.zip` -> verify `SHA-256` -> extract -> verify signature (same Team ID Developer ID + Gatekeeper `spctl` + matching Bundle ID + anti-downgrade version check) -> atomic `.app` swap and relaunch with rollback on failure.
+- **Status**: Completed (GitHub Releases publishes `latest.json` with SHA-256 checksums; `Updater.swift` handles throttled silent checks, manual checks under *Settings › General › About*, SHA-256 verification, Developer ID Team ID + Gatekeeper `spctl` + anti-downgrade verification, and atomic swap with rollback).
 
 ### 2. App Rebranding
 - **Status**: Completed (renamed to **Kalo**, Bundle ID `com.godruoyi.kalo`, repository `https://github.com/godruoyi/Kalo`).
