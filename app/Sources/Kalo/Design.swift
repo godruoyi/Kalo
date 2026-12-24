@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import SwiftUI
 
 /// Shared design tokens and settings UI primitives (adaptive Light/Dark, aligned with native macOS glass and grouped cards).
@@ -130,6 +131,67 @@ enum Design {
     static let liveTextGreen = dynamic("kaloLiveTextGreen", light: 0x15803D, dark: 0x4ADE80)
     static let clockDaySun = dynamic("kaloClockDaySun", light: 0xD27005, dark: 0xF5A623)
     static let clockNightMoon = dynamic("kaloClockNightMoon", light: 0x5856D6, dark: 0x8E8CF8)
+
+    static let lightPopoverBase = NSColor(srgbRed: 0xF8 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 1)
+    static let darkPopoverBase = NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: 1)
+
+    static func relativeLuminance(_ color: NSColor) -> CGFloat {
+        let rgb = color.usingColorSpace(.sRGB) ?? color
+        func linear(_ c: CGFloat) -> CGFloat {
+            c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linear(rgb.redComponent)
+            + 0.7152 * linear(rgb.greenComponent)
+            + 0.0722 * linear(rgb.blueComponent)
+    }
+
+    static func contrastRatio(_ a: NSColor, _ b: NSColor) -> CGFloat {
+        let la = relativeLuminance(a)
+        let lb = relativeLuminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    /// Darkens/lightens an EventKit calendar color just enough to keep 3:1 non-text contrast.
+    static func adjustedEventColor(_ color: NSColor, isDark: Bool) -> NSColor {
+        let base = color.usingColorSpace(.sRGB) ?? color
+        let background = isDark ? darkPopoverBase : lightPopoverBase
+        if contrastRatio(base, background) >= 3.0 { return base }
+        let blend: NSColor = isDark ? .white : .black
+        var fraction: CGFloat = 0.08
+        while fraction <= 0.8 {
+            if let candidate = base.blended(withFraction: fraction, of: blend)?.usingColorSpace(.sRGB),
+               contrastRatio(candidate, background) >= 3.0 {
+                return candidate
+            }
+            fraction += 0.08
+        }
+        return base.blended(withFraction: 0.8, of: blend)?.usingColorSpace(.sRGB) ?? base
+    }
+
+    static func readableEventColor(_ color: NSColor) -> Color {
+        let suffix = color.description.replacingOccurrences(of: " ", with: "_")
+        let dynamic = NSColor(name: NSColor.Name("kaloReadableEvent-\(suffix)")) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return adjustedEventColor(color, isDark: isDark)
+        }
+        return Color(nsColor: dynamic)
+    }
+
+    /// Picks white or dark text for content drawn on a system-accent background.
+    static func accentForegroundColor(for accent: NSColor) -> NSColor {
+        let resolved = accent.usingColorSpace(.sRGB) ?? accent
+        return relativeLuminance(resolved) > 0.35
+            ? NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: 1)
+            : .white
+    }
+
+    static var accentForeground: Color {
+        let dynamic = NSColor(name: "kaloAccentForeground") { _ in
+            let accent = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? NSColor.controlAccentColor
+            return accentForegroundColor(for: accent)
+        }
+        return Color(nsColor: dynamic)
+    }
 
     private static func dynamic(_ name: String, light: UInt32, dark: UInt32) -> Color {
         func ns(_ hex: UInt32) -> NSColor {

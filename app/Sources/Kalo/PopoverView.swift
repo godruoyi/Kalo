@@ -71,7 +71,7 @@ struct PopoverView: View {
         let isNow = event.startDate <= now && event.endDate > now
         return HStack(spacing: 8) {
             Circle()
-                .fill(isNow ? Design.liveTextGreen : Color(nsColor: event.calendarColor))
+                .fill(isNow ? Design.liveTextGreen : Design.readableEventColor(event.calendarColor))
                 .frame(width: 7, height: 7)
 
             VStack(alignment: .leading, spacing: 1.5) {
@@ -96,7 +96,7 @@ struct PopoverView: View {
                 } label: {
                     Label(L.t(link.provider.shortJoinTitleKey), systemImage: link.provider.symbolName)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(isNow ? Color.white : Design.accentForeground)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4.5)
                         .background(
@@ -280,7 +280,7 @@ struct PopoverView: View {
                     .font(.system(size: 11.5, weight: cell.isToday || isSelected ? .semibold : .regular))
                     .monospacedDigit()
                     .foregroundStyle(dayForeground(cell: cell, isSelected: isSelected))
-                    .frame(width: 24, height: 18)
+                    .frame(width: 30, height: 18)
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
@@ -288,6 +288,15 @@ struct PopoverView: View {
                         } else if cell.isToday {
                             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
                                 .strokeBorder(Color.accentColor, lineWidth: 1.25)
+                        }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if let badge = cell.badge {
+                            Text(badge.text)
+                                .font(.system(size: 6.5, weight: .bold))
+                                .foregroundStyle(isSelected ? Color.white : dayLabelColor(badge.kind))
+                                .padding(.top, 0.5)
+                                .padding(.trailing, 0.5)
                         }
                     }
 
@@ -314,7 +323,7 @@ struct PopoverView: View {
                     } else {
                         ForEach(Array(dots.enumerated()), id: \.offset) { _, color in
                             Circle()
-                                .fill(isSelected ? Color.accentColor : Color(nsColor: color))
+                                .fill(isSelected ? Color.accentColor : Design.readableEventColor(color))
                                 .frame(width: 3.5, height: 3.5)
                         }
                     }
@@ -330,7 +339,7 @@ struct PopoverView: View {
     }
 
     private func dayForeground(cell: CalendarDayCell, isSelected: Bool) -> Color {
-        if isSelected { return .white }
+        if isSelected { return Design.accentForeground }
         if cell.isToday { return .accentColor }
         if !cell.isInCurrentMonth { return Design.popoverTertiaryText }
         if cell.isWeekend { return Design.popoverSecondaryText }
@@ -589,7 +598,7 @@ struct PopoverView: View {
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 7) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color(nsColor: event.calendarColor))
+                    .fill(Design.readableEventColor(event.calendarColor))
                     .frame(width: 3, height: 28)
                     .opacity(isPast ? 0.55 : 1)
 
@@ -810,7 +819,7 @@ struct PopoverView: View {
                 } label: {
                     Text(L.t("Update"))
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Design.accentForeground)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3.5)
                         .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))

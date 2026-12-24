@@ -317,7 +317,7 @@ struct MeetingAlertCardView: View {
             // Top bar: status badge + close button
             HStack(spacing: 6) {
                 Circle()
-                    .fill(Color(nsColor: event.calendarColor))
+                    .fill(Design.readableEventColor(event.calendarColor))
                     .frame(width: 8, height: 8)
                 Text(countdownText)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -373,7 +373,7 @@ struct MeetingAlertCardView: View {
                     } label: {
                         Label(L.t(link.provider.shortJoinTitleKey), systemImage: link.provider.symbolName)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(isStartingOrLive ? Color.white : Design.accentForeground)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
                             .background(

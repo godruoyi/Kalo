@@ -1,4 +1,5 @@
 #if KALO_DEV
+import AppKit
 import Foundation
 
 enum SelfTest {
@@ -15,6 +16,7 @@ enum SelfTest {
         testChineseCalendar()
         testCalendarAnnotations()
         testHolidayData()
+        testDesignAccessibility()
         testMeetingReminderPolicy()
         testUpdater()
 
@@ -401,6 +403,8 @@ enum SelfTest {
                 "2025-01-26": HolidayDay(name: "春节", date: "2025-01-26", isOffDay: false),
                 "2025-01-28": HolidayDay(name: "春节", date: "2025-01-28", isOffDay: true),
                 "2025-04-04": HolidayDay(name: "清明节", date: "2025-04-04", isOffDay: true),
+                "2026-10-01": HolidayDay(name: "国庆节", date: "2026-10-01", isOffDay: true),
+                "2026-10-02": HolidayDay(name: "国庆节", date: "2026-10-02", isOffDay: true),
             ]
             let options = CalendarAnnotationOptions(
                 showLunarCalendar: true,
@@ -417,6 +421,14 @@ enum SelfTest {
                 )
             }
 
+            func annotation(_ y: Int, _ m: Int, _ d: Int) -> CalendarDayAnnotation {
+                CalendarAnnotations.annotation(
+                    for: fixedDate(year: y, month: m, day: d, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: options
+                )
+            }
+
             expectEqual(
                 label(2025, 1, 28), CalendarDayLabel(text: "除夕", kind: .festival),
                 "Festival label for 除夕")
@@ -427,8 +439,9 @@ enum SelfTest {
                 label(2025, 1, 1), CalendarDayLabel(text: "元旦", kind: .holiday),
                 "Holiday label for 元旦")
             expectEqual(
-                label(2025, 1, 26), CalendarDayLabel(text: "班", kind: .workday),
-                "Workday label for 调休")
+                label(2025, 1, 26), CalendarDayLabel(text: "廿七", kind: .lunar),
+                "Adjusted workday falls back to lunar label")
+            expectEqual(annotation(2025, 1, 26).badge, CalendarDayBadge.work, "Workday badge for 调休")
             expectEqual(
                 label(2025, 4, 4), CalendarDayLabel(text: "清明", kind: .solarTerm),
                 "Solar term beats holiday name")
@@ -440,6 +453,14 @@ enum SelfTest {
                 "Festival label for 龙抬头")
             expectEqual(
                 label(2025, 2, 5), CalendarDayLabel(text: "初八", kind: .lunar), "Lunar day label")
+            expectEqual(
+                label(2026, 10, 1), CalendarDayLabel(text: "国庆节", kind: .holiday),
+                "First holiday day shows holiday name")
+            expect(annotation(2026, 10, 1).badge == nil, "First holiday day has no rest badge")
+            expectEqual(
+                label(2026, 10, 2), CalendarDayLabel(text: "廿二", kind: .lunar),
+                "Non-first holiday day falls back to lunar label")
+            expectEqual(annotation(2026, 10, 2).badge, CalendarDayBadge.rest, "Non-first holiday day gets rest badge")
 
             expect(
                 CalendarAnnotations.label(
@@ -465,14 +486,22 @@ enum SelfTest {
                 CalendarDayLabel(text: "春节", kind: .holiday),
                 "Holiday fallback when lunar is disabled"
             )
-            expectEqual(
+            expect(
                 CalendarAnnotations.label(
                     for: fixedDate(year: 2025, month: 1, day: 26, hour: 12, minute: 0, second: 0),
                     calendar: cal,
                     options: holidaysOnly
-                ),
-                CalendarDayLabel(text: "班", kind: .workday),
-                "Workday label with lunar disabled"
+                ) == nil,
+                "No label for adjusted workday when lunar/solar terms are disabled"
+            )
+            expectEqual(
+                CalendarAnnotations.annotation(
+                    for: fixedDate(year: 2025, month: 1, day: 26, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: holidaysOnly
+                ).badge,
+                CalendarDayBadge.work,
+                "Workday badge with lunar disabled"
             )
 
             // Summary used in heading / menu bar
@@ -512,6 +541,15 @@ enum SelfTest {
                 "正月初八",
                 "Summary for normal lunar day"
             )
+            expectEqual(
+                CalendarAnnotations.summary(
+                    for: fixedDate(year: 2026, month: 10, day: 2, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: options
+                ),
+                "国庆节",
+                "Summary keeps holiday name on non-first holiday day"
+            )
 
             // Grid builder populates annotations
             let dec2026 = fixedDate(year: 2026, month: 12, day: 22, hour: 12, minute: 0, second: 0)
@@ -530,6 +568,24 @@ enum SelfTest {
             } else {
                 expect(false, "Missing Dec 22 cell")
             }
+        }
+
+        private static func testDesignAccessibility() {
+            let lightBg = Design.lightPopoverBase
+            let darkBg = Design.darkPopoverBase
+
+            let yellow = NSColor.systemYellow.usingColorSpace(.sRGB) ?? NSColor.systemYellow
+            expect(Design.contrastRatio(yellow, lightBg) < 3.0, "Raw yellow is below 3:1 on light background")
+            let adjustedYellow = Design.adjustedEventColor(yellow, isDark: false)
+            expect(Design.contrastRatio(adjustedYellow, lightBg) >= 3.0, "Adjusted yellow reaches 3:1 on light background")
+
+            let black = NSColor.black
+            expect(Design.contrastRatio(black, darkBg) < 3.0, "Raw black is below 3:1 on dark background")
+            let adjustedBlack = Design.adjustedEventColor(black, isDark: true)
+            expect(Design.contrastRatio(adjustedBlack, darkBg) >= 3.0, "Adjusted dark color reaches 3:1 on dark background")
+
+            expect(Design.accentForegroundColor(for: .systemYellow) != .white, "Yellow accent uses dark foreground")
+            expect(Design.accentForegroundColor(for: .systemBlue) == .white, "Blue accent keeps white foreground")
         }
 
         private static func testHolidayData() {

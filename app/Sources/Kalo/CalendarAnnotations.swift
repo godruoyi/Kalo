@@ -23,9 +23,29 @@ struct CalendarDayLabel: Equatable, Sendable {
     let kind: Kind
 }
 
+enum CalendarDayBadge: Equatable, Sendable {
+    case rest
+    case work
+
+    var text: String {
+        switch self {
+        case .rest: return "休"
+        case .work: return "班"
+        }
+    }
+
+    var kind: CalendarDayLabel.Kind {
+        switch self {
+        case .rest: return .holiday
+        case .work: return .workday
+        }
+    }
+}
+
 struct CalendarDayAnnotation: Equatable, Sendable {
     let lunar: LunarDate?
     let label: CalendarDayLabel?
+    let badge: CalendarDayBadge?
 }
 
 /// Resolves the small secondary label displayed under each day number.
@@ -54,27 +74,43 @@ enum CalendarAnnotations {
     ) -> CalendarDayAnnotation {
         let comps = calendar.dateComponents([.year, .month, .day], from: date)
         guard let y = comps.year, let m = comps.month, let d = comps.day else {
-            return CalendarDayAnnotation(lunar: nil, label: nil)
+            return CalendarDayAnnotation(lunar: nil, label: nil, badge: nil)
         }
 
-        let lunar =
-            options.showLunarCalendar ? ChineseCalendar.lunarDate(year: y, month: m, day: d) : nil
+        let lunar = options.showLunarCalendar ? ChineseCalendar.lunarDate(year: y, month: m, day: d) : nil
         let festival = lunar.flatMap { ChineseCalendar.festival(for: $0) }
-        let solarTerm =
-            options.showSolarTerms ? ChineseCalendar.solarTerm(year: y, month: m, day: d) : nil
-        let holiday =
-            options.showStatutoryHolidays
+        let solarTerm = options.showSolarTerms ? ChineseCalendar.solarTerm(year: y, month: m, day: d) : nil
+        let holiday = options.showStatutoryHolidays
             ? options.holidaysByDate[dateKey(year: y, month: m, day: d)]
             : nil
+
+        var badge: CalendarDayBadge?
+        var showsHolidayName = false
+        if let holiday {
+            if holiday.isOffDay {
+                let isFirstDay = isFirstHolidayDay(
+                    year: y,
+                    month: m,
+                    day: d,
+                    holiday: holiday,
+                    holidaysByDate: options.holidaysByDate
+                )
+                if isFirstDay {
+                    showsHolidayName = !holiday.name.isEmpty
+                } else if festival == nil {
+                    badge = .rest
+                }
+            } else {
+                badge = .work
+            }
+        }
 
         let label: CalendarDayLabel?
         if let festival {
             label = CalendarDayLabel(text: festival, kind: .festival)
-        } else if let holiday, !holiday.isOffDay {
-            label = CalendarDayLabel(text: "班", kind: .workday)
         } else if let solarTerm {
             label = CalendarDayLabel(text: solarTerm, kind: .solarTerm)
-        } else if let holiday, holiday.isOffDay, !holiday.name.isEmpty {
+        } else if showsHolidayName, let holiday {
             label = CalendarDayLabel(text: holiday.name, kind: .holiday)
         } else if let lunar {
             label = CalendarDayLabel(text: lunar.shortLabel, kind: .lunar)
@@ -82,7 +118,28 @@ enum CalendarAnnotations {
             label = nil
         }
 
-        return CalendarDayAnnotation(lunar: lunar, label: label)
+        return CalendarDayAnnotation(lunar: lunar, label: label, badge: badge)
+    }
+
+    private static func isFirstHolidayDay(
+        year: Int,
+        month: Int,
+        day: Int,
+        holiday: HolidayDay,
+        holidaysByDate: [String: HolidayDay]
+    ) -> Bool {
+        var greg = Calendar(identifier: .gregorian)
+        greg.timeZone = TimeZone(secondsFromGMT: 0)!
+        guard let date = greg.date(from: DateComponents(year: year, month: month, day: day)),
+              let previous = greg.date(byAdding: .day, value: -1, to: date)
+        else { return true }
+        let comps = greg.dateComponents([.year, .month, .day], from: previous)
+        guard let py = comps.year, let pm = comps.month, let pd = comps.day else { return true }
+        let key = dateKey(year: py, month: pm, day: pd)
+        if let prev = holidaysByDate[key], prev.name == holiday.name, prev.isOffDay {
+            return false
+        }
+        return true
     }
 
     static func label(for date: Date, calendar: Calendar, options: CalendarAnnotationOptions)
