@@ -1,6 +1,7 @@
 #if KALO_DEV
 import AppKit
 import Foundation
+import SwiftUI
 
 enum SelfTest {
     private static var passed = 0
@@ -17,6 +18,7 @@ enum SelfTest {
         testCalendarAnnotations()
         testHolidayData()
         testDesignAccessibility()
+        testPopoverChromeShape()
         testMeetingReminderPolicy()
         testUpdater()
 
@@ -588,7 +590,30 @@ enum SelfTest {
             expect(Design.accentForegroundColor(for: .systemBlue) == .white, "Blue accent keeps white foreground")
         }
 
-        private static func testHolidayData() {
+        private static func testPopoverChromeShape() {
+        let rect = CGRect(x: 0, y: 0, width: 320, height: 200)
+        let centered = PopoverChromeShape(
+            cornerRadius: 12,
+            arrowWidth: 24,
+            arrowHeight: 10,
+            arrowCenterX: 160
+        ).path(in: rect)
+        let bounds = centered.boundingRect
+        expect(abs(bounds.minX) < 0.01 && abs(bounds.maxX - 320) < 0.01, "Chrome spans the full width")
+        expect(bounds.minY >= 0 && bounds.minY <= 2, "Arrow tip stays at the top edge")
+        expect(abs(bounds.maxY - 200) < 0.01, "Chrome spans the full height")
+        expect(centered.contains(CGPoint(x: 160, y: 2)), "Arrow tip is filled at the requested center")
+        expect(!centered.contains(CGPoint(x: 40, y: 2)), "Area beside the arrow stays transparent")
+        expect(!centered.contains(CGPoint(x: 1, y: 1)), "Rounded corner stays transparent")
+
+        // Arrow is clamped inside the rounded corners for extreme offsets.
+        for offset in [-500.0, 900.0] as [CGFloat] {
+            let clamped = PopoverChromeShape(arrowCenterX: offset).path(in: rect).boundingRect
+            expect(clamped.minX >= -0.01 && clamped.maxX <= 320.01, "Arrow offset \(offset) stays within the shape")
+        }
+    }
+
+    private static func testHolidayData() {
             let json = """
                 {
                   "year": 2025,

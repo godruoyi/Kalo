@@ -300,31 +300,41 @@ private struct PopoverScreenshotScene: View {
     let now: Date
     let wallpaper: NSImage?
 
+    @StateObject private var chromeModel = PopoverChromeModel()
+
     var body: some View {
         ZStack(alignment: .top) {
             WallpaperBackdrop(wallpaper: wallpaper)
 
-            VStack(alignment: .trailing, spacing: 8) {
+            VStack(alignment: .trailing, spacing: 0) {
                 SeamlessMenuBarStrip(settings: settings, now: now, highlightKalo: true)
 
-                PopoverView(
-                    settings: settings,
-                    store: store,
-                    onOpenSettings: {},
-                    onClosePopover: {},
-                    onQuit: {}
+                PopoverChromeView(
+                    model: chromeModel,
+                    cornerRadius: PopoverChromeMetrics.cornerRadius,
+                    arrowWidth: PopoverChromeMetrics.arrowWidth,
+                    arrowHeight: PopoverChromeMetrics.arrowHeight,
+                    shadowPadding: PopoverChromeMetrics.shadowPadding,
+                    content: AnyView(
+                        PopoverView(
+                            settings: settings,
+                            store: store,
+                            onOpenSettings: {},
+                            onClosePopover: {},
+                            onQuit: {}
+                        )
+                    )
                 )
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color(hex: 0x1A191F).opacity(0.88))
+                .offset(y: -PopoverChromeMetrics.shadowPadding)
+                .frame(
+                    width: Design.popoverWidth + PopoverChromeMetrics.shadowPadding * 2,
+                    alignment: .trailing
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.45), radius: 26, y: 14)
-                .padding(.trailing, 24)
+                .padding(.trailing, 24 - PopoverChromeMetrics.shadowPadding)
+                .onAppear {
+                    // Point the arrow at the highlighted Kalo menu bar item.
+                    chromeModel.arrowCenterX = 265
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

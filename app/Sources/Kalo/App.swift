@@ -52,13 +52,12 @@ enum Main {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
-    private var popover: NSPopover!
+    private var popover: PopoverPanelController!
     private var contextMenu: NSMenu!
     private var tickTimer: Timer?
     private var globalClickMonitor: Any?
-    private var popoverLastClosedAt: TimeInterval = 0
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -117,30 +116,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func setupPopover() {
-        popover = NSPopover()
-        popover.behavior = .transient
-        // Instant snap-open without macOS's sluggish ~150ms fade animation
-        popover.animates = false
-        popover.delegate = self
-        popover.appearance = Settings.shared.appearance.nsAppearance
-
-        let rootView = PopoverView(
-            settings: Settings.shared,
-            store: CalendarStore.shared,
-            onOpenSettings: { [weak self] in
-                self?.closePopover()
-                SettingsWindowController.shared.show()
-            },
-            onClosePopover: { [weak self] in
-                self?.closePopover()
-            },
-            onQuit: {
-                NSApp.terminate(nil)
-            }
-        )
-        let hosting = NSHostingController(rootView: rootView)
-        hosting.sizingOptions = .preferredContentSize
-        popover.contentViewController = hosting
+        let controller = PopoverPanelController {
+            PopoverView(
+                settings: Settings.shared,
+                store: CalendarStore.shared,
+                onOpenSettings: { [weak self] in
+                    self?.closePopover()
+                    SettingsWindowController.shared.show()
+                },
+                onClosePopover: { [weak self] in
+                    self?.closePopover()
+                },
+                onQuit: {
+                    NSApp.terminate(nil)
+                }
+            )
+        }
+        controller.onRequestClose = { [weak self] in
+            self?.closePopover()
+        }
+        popover = controller
     }
 
     private func setupContextMenu() {
@@ -200,6 +195,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.updateStatusItem()
             }
             .store(in: &cancellables)
+
+        // Dismiss when another app becomes active (clicking outside the panel, the desktop, or another app's menu bar).
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.closePopover()
+            }
+        }
 
         NotificationCenter.default.addObserver(
             forName: NSColor.systemColorsDidChangeNotification,
@@ -327,9 +333,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func togglePopover() {
         if popover.isShown {
             closePopover()
-        } else if ProcessInfo.processInfo.systemUptime - popoverLastClosedAt < 0.2 {
-            // Avoid re-opening immediately if .transient just closed it on the same mouseDown
-            return
         } else {
             openPopover()
         }
@@ -338,8 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func applyAppearance() {
         let appearance = Settings.shared.appearance.nsAppearance
         NSApp.appearance = appearance
-        popover?.appearance = appearance
-        popover?.contentViewController?.view.window?.appearance = appearance
+        popover?.applyAppearance(appearance)
         SettingsWindowController.shared.applyAppearance(appearance)
         MeetingReminderManager.shared.applyAppearance(appearance)
     }
@@ -347,12 +349,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func openPopover() {
         guard let button = statusItem.button else { return }
         // Show immediately using cached in-memory calendar data (0ms main-thread blocking!)
-        let appearance = Settings.shared.appearance.nsAppearance
-        popover.appearance = appearance
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.appearance = appearance
-        popover.contentViewController?.view.window?.makeKey()
+        popover.show(relativeTo: button, appearance: Settings.shared.appearance.nsAppearance)
         installGlobalClickMonitor()
 
         // Refresh EventKit asynchronously in the background if stale (> 15s)
@@ -362,14 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func closePopover() {
-        if popover.isShown {
-            popover.performClose(nil)
-        }
-        removeGlobalClickMonitor()
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        popoverLastClosedAt = ProcessInfo.processInfo.systemUptime
+        popover.hide()
         removeGlobalClickMonitor()
     }
 
