@@ -58,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var contextMenu: NSMenu!
     private var tickTimer: Timer?
     private var globalClickMonitor: Any?
+    private var popoverLastClosedAt: TimeInterval = 0
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -333,6 +334,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func togglePopover() {
         if popover.isShown {
             closePopover()
+        } else if ProcessInfo.processInfo.systemUptime - popoverLastClosedAt < 0.25 {
+            // The panel already auto-closed earlier in this same status item click
+            // (e.g. the app resigned active on mouseDown); keep it closed instead of reopening.
+            return
         } else {
             openPopover()
         }
@@ -360,7 +365,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func closePopover() {
+        let wasShown = popover.isShown
         popover.hide()
+        if wasShown {
+            popoverLastClosedAt = ProcessInfo.processInfo.systemUptime
+        }
         removeGlobalClickMonitor()
     }
 
