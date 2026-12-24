@@ -3,6 +3,61 @@ import AppKit
 import Foundation
 import SwiftUI
 
+/// Deterministic SplitMix64 generator so every property failure is reproducible from its seed.
+private struct SeededGenerator: RandomNumberGenerator {
+    private var state: UInt64
+
+    init(seed: UInt64) {
+        state = seed
+    }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+private extension RandomNumberGenerator {
+    mutating func int(in range: ClosedRange<Int>) -> Int {
+        let span = UInt64(range.upperBound - range.lowerBound + 1)
+        return range.lowerBound + Int(next() % span)
+    }
+
+    mutating func double(in range: ClosedRange<Double>) -> Double {
+        let unit = Double(next() >> 11) / Double(1 << 53)
+        return range.lowerBound + unit * (range.upperBound - range.lowerBound)
+    }
+
+    mutating func bool() -> Bool {
+        next() & 1 == 0
+    }
+
+    mutating func pick<T>(_ items: [T]) -> T {
+        items[int(in: 0...(items.count - 1))]
+    }
+
+    mutating func color() -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(double(in: 0...1)),
+            green: CGFloat(double(in: 0...1)),
+            blue: CGFloat(double(in: 0...1)),
+            alpha: 1
+        )
+    }
+
+    mutating func text(length: Int, from alphabet: [Character]) -> String {
+        var result = ""
+        guard !alphabet.isEmpty, length > 0 else { return result }
+        for _ in 0..<length {
+            result.append(alphabet[int(in: 0...(alphabet.count - 1))])
+        }
+        return result
+    }
+}
+
 enum SelfTest {
     private static var passed = 0
     private static var failed = 0
@@ -22,8 +77,178 @@ enum SelfTest {
         testMeetingReminderPolicy()
         testUpdater()
 
+        testPropertyMenuBarFormatting()
+        testPropertyMeetingLinks()
+        testPropertyCalendarGrid()
+        testPropertyChineseCalendar()
+        testPropertyHolidayData()
+        testPropertyCalendarAnnotations()
+        testPropertyDesignAccessibility()
+        testPropertyPopoverChromeShape()
+        testPropertyPopoverTogglePolicy()
+        testPropertyMeetingReminderPolicy()
+        testPropertyUpdater()
+
         print("\nSelfTest summary: \(passed) passed, \(failed) failed")
         return failed == 0
+    }
+
+    /// Runs a deterministic randomized property check. Returning a non-nil string fails the case.
+    private static func property(
+        _ name: String,
+        iterations: Int = 200,
+        seed: UInt64 = 0x6B61_6C6F,
+        _ check: (inout SeededGenerator) -> String?
+    ) {
+        let mixedSeed = seed ^ name.utf8.reduce(UInt64(0)) { ($0 &* 131) &+ UInt64($1) }
+        var generator = SeededGenerator(seed: mixedSeed)
+        for index in 0..<iterations {
+            if let failure = check(&generator) {
+                expect(false, "\(name) [case \(index)]: \(failure)")
+                return
+            }
+        }
+        expect(true, name)
+    }
+
+    private static var utcCalendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        return cal
+    }
+
+    private static func utcDate(_ year: Int, _ month: Int, _ day: Int, hour: Int = 12) -> Date {
+        utcCalendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+    }
+
+    private static func dateFromKey(_ key: String, calendar: Calendar) -> Date? {
+        let parts = key.split(separator: "-")
+        guard parts.count == 3,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
+        else { return nil }
+        return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))
+    }
+
+    private static func randomEventTitle(
+        _ rng: inout SeededGenerator,
+        minLength: Int = 1,
+        maxLength: Int = 24
+    ) -> String {
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_/&项目会议同步评审周会复盘")
+        let length = rng.int(in: minLength...maxLength)
+        var text = rng.text(length: length, from: alphabet)
+        if rng.bool() { text = "  " + text }
+        if rng.bool() { text += "   " }
+        return text
+    }
+
+    private static func randomHolidayDays(_ rng: inout SeededGenerator, year: Int) -> [HolidayDay] {
+        let names = ["元旦", "春节", "清明节", "劳动节", "端午节", "中秋节", "国庆节", ""]
+        var seen = Set<String>()
+        var days: [HolidayDay] = []
+        for _ in 0..<rng.int(in: 0...10) {
+            var key = CalendarAnnotations.dateKey(
+                year: year, month: rng.int(in: 1...12), day: rng.int(in: 1...28))
+            var attempts = 0
+            while seen.contains(key) && attempts < 20 {
+                key = CalendarAnnotations.dateKey(
+                    year: year, month: rng.int(in: 1...12), day: rng.int(in: 1...28))
+                attempts += 1
+            }
+            if seen.contains(key) { continue }
+            seen.insert(key)
+            days.append(HolidayDay(name: rng.pick(names), date: key, isOffDay: rng.bool()))
+        }
+        return days
+    }
+
+    private static func randomHolidayMap(_ rng: inout SeededGenerator) -> [String: HolidayDay] {
+        let cal = utcCalendar
+        let names = ["元旦", "春节", "清明节", "劳动节", "端午节", "中秋节", "国庆节"]
+        var dict: [String: HolidayDay] = [:]
+        for _ in 0..<rng.int(in: 1...3) {
+            guard let start = cal.date(from: DateComponents(
+                year: rng.int(in: 2020...2030),
+                month: rng.int(in: 1...12),
+                day: rng.int(in: 1...28),
+                hour: 12
+            )) else { continue }
+            let length = rng.int(in: 1...7)
+            let name = rng.pick(names)
+            for offset in 0..<length {
+                guard let date = cal.date(byAdding: .day, value: offset, to: start) else { continue }
+                let comps = cal.dateComponents([.year, .month, .day], from: date)
+                guard let y = comps.year, let m = comps.month, let d = comps.day else { continue }
+                let key = CalendarAnnotations.dateKey(year: y, month: m, day: d)
+                dict[key] = HolidayDay(name: name, date: key, isOffDay: true)
+            }
+        }
+        for _ in 0..<rng.int(in: 0...3) {
+            let key = CalendarAnnotations.dateKey(
+                year: rng.int(in: 2020...2030), month: rng.int(in: 1...12), day: rng.int(in: 1...28))
+            dict[key] = HolidayDay(name: rng.pick(names + [""]), date: key, isOffDay: false)
+        }
+        return dict
+    }
+
+    private static func randomMeetingLink(_ rng: inout SeededGenerator) -> (MeetingProvider, String) {
+        let lower = Array("abcdefghijklmnopqrstuvwxyz")
+        let tokenAlphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+        let digitAlphabet = Array("0123456789")
+        let token = rng.text(length: rng.int(in: 4...12), from: tokenAlphabet)
+        let digits = rng.text(length: rng.int(in: 6...11), from: digitAlphabet)
+        switch rng.int(in: 0...11) {
+        case 0:
+            let code = rng.text(length: 3, from: lower) + "-"
+                + rng.text(length: 4, from: lower) + "-" + rng.text(length: 3, from: lower)
+            return (.googleMeet, "https://meet.google.com/\(code)")
+        case 1:
+            return (.googleMeet, "https://meet.google.com/lookup/\(token)")
+        case 2:
+            return (.googleMeet, "https://g.co/meet/\(token)")
+        case 3:
+            return (.zoom, "https://us06web.zoom.us/j/\(digits)")
+        case 4:
+            return (.zoom, "https://acme.zoom.us/j/\(digits)?pwd=\(token)")
+        case 5:
+            return (.zoom, "zoommtg://zoom.us/join?confno=\(digits)")
+        case 6:
+            return (.teams, "https://teams.microsoft.com/l/meetup-join/19%3ameeting_\(token)/0")
+        case 7:
+            return (.webex, "https://acme.webex.com/acme/j.php?MTID=\(token)")
+        case 8:
+            return (.feishu, "https://vc.feishu.cn/j/\(digits)")
+        case 9:
+            return (.tencentMeeting, "https://meeting.tencent.com/dm/\(token)")
+        case 10:
+            return (.faceTime, "https://facetime.apple.com/join#\(token)")
+        default:
+            if rng.bool() {
+                return (.jitsi, "https://meet.jit.si/\(token)")
+            }
+            return (.dingTalk, "https://meeting.dingtalk.com/j/\(token)")
+        }
+    }
+
+    private static func resolvedColor(_ color: Color, appearance: NSAppearance) -> NSColor {
+        var resolved: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            let nsColor = NSColor(color)
+            resolved = nsColor.usingColorSpace(.sRGB) ?? nsColor
+        }
+        return resolved ?? .black
+    }
+
+    private static func composite(_ foreground: NSColor, over background: NSColor) -> NSColor {
+        let fg = foreground.usingColorSpace(.sRGB) ?? foreground
+        let bg = background.usingColorSpace(.sRGB) ?? background
+        let alpha = fg.alphaComponent
+        return NSColor(
+            srgbRed: fg.redComponent * alpha + bg.redComponent * (1 - alpha),
+            green: fg.greenComponent * alpha + bg.greenComponent * (1 - alpha),
+            blue: fg.blueComponent * alpha + bg.blueComponent * (1 - alpha),
+            alpha: 1
+        )
     }
 
     private static func expect(_ condition: Bool, _ message: String) {
@@ -785,6 +1010,1287 @@ enum SelfTest {
         let manifest = try? JSONDecoder().decode(UpdateManifest.self, from: Data(sampleJSON.utf8))
         expectEqual(manifest?.version, "0.0.2", "Decodes manifest version")
         expect(manifest?.archives[UpdatePolicy.currentArch] != nil, "Manifest contains archive for current arch")
+    }
+
+    // MARK: - Property Tests
+
+    private static func testPropertyMenuBarFormatting() {
+        let cal = utcCalendar
+
+        property("Menu bar title includes annotations and next-event snippets only when configured", iterations: 250) { rng in
+            let date = Date(timeIntervalSince1970: rng.double(in: 0...1_900_000_000))
+            let locale = rng.bool() ? Locale(identifier: "en_US") : Locale(identifier: "zh_CN")
+            var config = MenuBarConfig()
+            config.iconStyle = .none
+            config.showDate = rng.bool()
+            config.dateFormatStyle = rng.pick([.monthDayShort, .slashMonthDay, .isoDate, .monthDayNumeric])
+            config.showWeekday = rng.bool()
+            config.weekdayStyle = rng.bool() ? .short : .full
+            config.showWeekNumber = rng.bool()
+            config.showTime = rng.bool()
+            config.use24HourClock = rng.bool()
+            config.showAMPM = rng.bool()
+            config.showSeconds = rng.bool()
+            config.customFormat = rng.bool() ? "" : rng.pick(["yyyy.MM.dd", "HH:mm", "EEE MMM d"])
+            config.showNextEvent = rng.bool()
+            config.nextEventMaxLength = rng.int(in: 8...50)
+            config.showLunarDate = rng.bool()
+
+            let annotation = "节" + String(rng.int(in: 0...9999))
+            let passAnnotation = config.showLunarDate && rng.bool()
+            let start = date.addingTimeInterval(rng.double(in: 60...7200))
+            let next = NextEventMenuBarSummary(
+                title: randomEventTitle(&rng, minLength: 1, maxLength: 20),
+                startDate: start,
+                endDate: start.addingTimeInterval(rng.double(in: 300...5400))
+            )
+            let title = MenuBarFormatter.formatTitle(
+                date: date,
+                config: config,
+                locale: locale,
+                calendar: cal,
+                nextEvent: next,
+                annotation: passAnnotation ? annotation : nil
+            )
+            if passAnnotation && !title.contains(annotation) {
+                return "annotation missing from '\(title)'"
+            }
+            if !passAnnotation && title.contains(annotation) {
+                return "annotation leaked into '\(title)'"
+            }
+            if config.showNextEvent {
+                let snippet = MenuBarFormatter.formatNextEventSnippet(
+                    next, now: date, maxLength: config.nextEventMaxLength, locale: locale
+                )
+                if !snippet.isEmpty && !title.contains(snippet) {
+                    return "snippet '\(snippet)' missing from '\(title)'"
+                }
+            }
+            // The default calendar parameter must stay Gregorian instead of following the system calendar.
+            var plain = config
+            plain.showNextEvent = false
+            plain.customFormat = ""
+            let defaultTitle = MenuBarFormatter.formatTitle(date: date, config: plain, locale: locale, nextEvent: nil)
+            let explicit = MenuBarFormatter.formatTitle(
+                date: date, config: plain, locale: locale,
+                calendar: Calendar(identifier: .gregorian), nextEvent: nil
+            )
+            if defaultTitle != explicit {
+                return "default calendar differs from Gregorian: '\(defaultTitle)' vs '\(explicit)'"
+            }
+            return nil
+        }
+
+        property("Next-event titles are trimmed and truncated at the clamped maximum", iterations: 300) { rng in
+            let maxLength = rng.int(in: -5...80)
+            let clamped = max(8, min(50, maxLength))
+            let title = randomEventTitle(&rng, minLength: 0, maxLength: 70)
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let event = NextEventMenuBarSummary(
+                title: title,
+                startDate: now.addingTimeInterval(rng.double(in: 30...7200)),
+                endDate: now.addingTimeInterval(9000)
+            )
+            let snippet = MenuBarFormatter.formatNextEventSnippet(
+                event, now: now, maxLength: maxLength, locale: Locale(identifier: "en_US")
+            )
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let expectedTitle = trimmed.count > clamped
+                ? String(trimmed.prefix(clamped - 1)) + "…"
+                : trimmed
+            if !snippet.hasPrefix(expectedTitle) {
+                return "expected prefix '\(expectedTitle)', got '\(snippet)' (title '\(title)', max \(maxLength))"
+            }
+            return nil
+        }
+
+        property("Next-event countdown matches the remaining time", iterations: 250) { rng in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let isZH = rng.bool()
+            let locale = Locale(identifier: isZH ? "zh_CN" : "en_US")
+            let title = "Sync"
+            let event: NextEventMenuBarSummary
+            let expectedSuffix: String
+            if rng.bool() {
+                let offset = rng.double(in: 1...86_400)
+                let start = now.addingTimeInterval(offset)
+                event = NextEventMenuBarSummary(title: title, startDate: start, endDate: start.addingTimeInterval(1800))
+                let minutes = max(1, Int(ceil(offset / 60)))
+                if minutes < 60 {
+                    expectedSuffix = isZH ? "\(minutes)m后" : "in \(minutes)m"
+                } else {
+                    let hrs = minutes / 60
+                    let mins = minutes % 60
+                    if mins == 0 {
+                        expectedSuffix = isZH ? "\(hrs)h后" : "in \(hrs)h"
+                    } else {
+                        expectedSuffix = isZH ? "\(hrs)h\(mins)m后" : "in \(hrs)h\(mins)m"
+                    }
+                }
+            } else {
+                let startedAgo = rng.double(in: 0...1700)
+                let start = now.addingTimeInterval(-startedAgo)
+                let end = now.addingTimeInterval(rng.double(in: 1...7200))
+                event = NextEventMenuBarSummary(title: title, startDate: start, endDate: end)
+                let remain = max(1, Int(ceil(end.timeIntervalSince(now) / 60)))
+                expectedSuffix = isZH ? "(剩\(remain)m)" : "(\(remain)m left)"
+            }
+            let snippet = MenuBarFormatter.formatNextEventSnippet(
+                event, now: now, maxLength: 22, locale: locale
+            )
+            if snippet != "\(title) \(expectedSuffix)" {
+                return "expected '\(title) \(expectedSuffix)', got '\(snippet)'"
+            }
+            return nil
+        }
+
+        property("Week number format follows the ISO week for every locale", iterations: 200) { rng in
+            let date = Date(timeIntervalSince1970: rng.double(in: 0...1_900_000_000))
+            var config = MenuBarConfig()
+            config.iconStyle = .none
+            config.showWeekNumber = true
+            config.showWeekday = false
+            config.showDate = false
+            config.showTime = false
+            config.customFormat = ""
+            var iso = cal
+            iso.firstWeekday = 2
+            iso.minimumDaysInFirstWeek = 4
+            let expectedWeek = iso.component(.weekOfYear, from: date)
+            let en = MenuBarFormatter.formatTitle(
+                date: date, config: config, locale: Locale(identifier: "en_US"), calendar: cal)
+            let zh = MenuBarFormatter.formatTitle(
+                date: date, config: config, locale: Locale(identifier: "zh_CN"), calendar: cal)
+            if en != "W\(expectedWeek)" { return "en week '\(en)' != W\(expectedWeek)" }
+            if zh != "第\(expectedWeek)周" { return "zh week '\(zh)' != 第\(expectedWeek)周" }
+            return nil
+        }
+    }
+
+    private static func testPropertyMeetingLinks() {
+        let punctuation: [Character] = [".", ",", ";", ":", "!", "?", ")", "]", "}", ">"]
+        let prosePrefixes = ["Join here: ", "Meeting link ", "（", "Notes - ", "Call: ", ""]
+        let proseSuffixes = [" Thanks", " (backup)", " 会议室", ""]
+        let safeWords = ["alpha", "beta", "spec", "notes", "sync", "docs", "update", "review", "plan", "agenda"]
+
+        property("Generated meeting links are extracted with the right provider and clean URL", iterations: 300) { rng in
+            let (provider, rawURL) = randomMeetingLink(&rng)
+            let wrapped: String
+            if rng.bool() {
+                wrapped = "(" + rawURL + ")."
+            } else {
+                let mark = punctuation[rng.int(in: 0...(punctuation.count - 1))]
+                wrapped = rawURL + String(mark)
+            }
+            let text = rng.pick(prosePrefixes) + wrapped + rng.pick(proseSuffixes)
+            guard let link = MeetingLinkParser.extract(url: nil, location: text, notes: nil) else {
+                return "no link parsed from '\(text)' (expected \(provider) \(rawURL))"
+            }
+            if link.provider != provider { return "provider \(link.provider) != \(provider) for \(rawURL)" }
+            if link.url.absoluteString != rawURL {
+                return "url '\(link.url.absoluteString)' != '\(rawURL)' from '\(text)'"
+            }
+            if let last = link.url.absoluteString.last, punctuation.contains(last) {
+                return "trailing punctuation in \(link.url.absoluteString)"
+            }
+            return nil
+        }
+
+        property("Event URL beats location and location beats notes", iterations: 150) { rng in
+            let (providerA, urlA) = randomMeetingLink(&rng)
+            let (_, urlB) = randomMeetingLink(&rng)
+            if urlA == urlB { return nil }
+            guard let locationWins = MeetingLinkParser.extract(
+                url: nil, location: "Room A \(urlA)", notes: "Backup \(urlB)"
+            ) else { return "location link was not parsed" }
+            if locationWins.provider != providerA || locationWins.url.absoluteString != urlA {
+                return "expected \(providerA) \(urlA), got \(locationWins)"
+            }
+            guard let urlWins = MeetingLinkParser.extract(
+                url: URL(string: urlB), location: urlA, notes: nil
+            ) else { return "event URL link was not parsed" }
+            if urlWins.url.absoluteString != urlB {
+                return "event URL did not win: got \(urlWins)"
+            }
+            return nil
+        }
+
+        property("Non-meeting links stay hidden unless the path signals a meeting room", iterations: 200) { rng in
+            let word = rng.pick(safeWords)
+            let tail = rng.text(length: rng.int(in: 1...8), from: Array("abcdefghijklmnopqrstuvwxyz"))
+            let safeURL = "https://example.com/\(word)/\(tail)"
+            if let link = MeetingLinkParser.extract(url: URL(string: safeURL), location: nil, notes: nil) {
+                return "non-meeting url parsed as \(link.provider): \(safeURL)"
+            }
+            let keyword = rng.pick(["meet", "call", "huddle", "room"])
+            let genericURL = "https://example.com/\(word)-\(keyword)-\(tail)"
+            guard let link = MeetingLinkParser.extract(url: URL(string: genericURL), location: nil, notes: nil) else {
+                return "generic meeting path missed: \(genericURL)"
+            }
+            if link.provider != .generic || link.url.absoluteString != genericURL {
+                return "expected generic \(genericURL), got \(link)"
+            }
+            return nil
+        }
+
+        property("Random prose without links never yields a meeting", iterations: 200) { rng in
+            let alphabet = Array("abcdefghijklmnopqrstuvwxyz     0123456789,.;:!?中文会议室")
+            let prose = rng.text(length: rng.int(in: 0...120), from: alphabet)
+            let location = rng.bool() ? prose : nil
+            let notes = rng.bool() ? prose : nil
+            if let link = MeetingLinkParser.extract(url: nil, location: location, notes: notes) {
+                return "garbage produced \(link) from '\(prose)'"
+            }
+            return nil
+        }
+    }
+
+    private static func testPropertyCalendarGrid() {
+        let cal = utcCalendar
+
+        property("Month grids align to the first weekday with 42 consecutive days", iterations: 150) { rng in
+            var gridCal = cal
+            gridCal.firstWeekday = rng.int(in: 1...7)
+            let year = rng.int(in: 1901...2099)
+            let month = rng.int(in: 1...12)
+            guard let displayed = gridCal.date(from: DateComponents(
+                year: year, month: month, day: rng.int(in: 1...28), hour: 12
+            )) else { return "could not build month date" }
+            let monthStart = gridCal.dateInterval(of: .month, for: displayed)!.start
+            let today = gridCal.date(byAdding: .day, value: rng.int(in: -45...45), to: monthStart)!
+            let rows = CalendarGridBuilder.buildMonth(for: displayed, calendar: gridCal, today: today, annotations: .none)
+            if rows.count != 6 { return "expected 6 rows, got \(rows.count)" }
+            let cells = rows.flatMap(\.days)
+            if cells.count != 42 { return "expected 42 cells, got \(cells.count)" }
+            for (rowIndex, row) in rows.enumerated() {
+                if row.days.count != 7 { return "row \(rowIndex) has \(row.days.count) days" }
+                if !(1...53).contains(row.weekNumber) { return "week number out of range \(row.weekNumber)" }
+                for (cellIndex, cell) in row.days.enumerated() {
+                    let weekday = gridCal.component(.weekday, from: cell.date)
+                    if cell.isWeekend != (weekday == 1 || weekday == 7) {
+                        return "weekend flag wrong on \(cell.date)"
+                    }
+                    if cell.dayNumber != gridCal.component(.day, from: cell.date) {
+                        return "day number wrong on \(cell.date)"
+                    }
+                    if cell.lunarDate != nil || cell.label != nil || cell.badge != nil {
+                        return "annotations leaked with .none"
+                    }
+                    if cell.isToday != gridCal.isDate(cell.date, inSameDayAs: today) {
+                        return "today flag wrong"
+                    }
+                    if rowIndex == 0 && cellIndex == 0 && weekday != gridCal.firstWeekday {
+                        return "grid starts on weekday \(weekday), expected \(gridCal.firstWeekday)"
+                    }
+                }
+            }
+            for index in 1..<cells.count {
+                let delta = gridCal.dateComponents([.day], from: cells[index - 1].date, to: cells[index].date).day
+                if delta != 1 { return "non-consecutive cells at \(index): delta \(String(describing: delta))" }
+            }
+            for index in 1..<rows.count {
+                let previous = rows[index - 1].weekNumber
+                let current = rows[index].weekNumber
+                if current != previous + 1 && current != 1 {
+                    return "week number jumped \(previous) -> \(current)"
+                }
+            }
+            let daysInMonth = gridCal.range(of: .day, in: .month, for: displayed)!.count
+            let inMonthIndices = cells.enumerated().filter { $0.element.isInCurrentMonth }.map { $0.offset }
+            if inMonthIndices.count != daysInMonth {
+                return "expected \(daysInMonth) in-month cells, got \(inMonthIndices.count)"
+            }
+            if let first = inMonthIndices.first, let last = inMonthIndices.last, last - first + 1 != daysInMonth {
+                return "in-month cells are not contiguous"
+            }
+            for index in inMonthIndices where gridCal.component(.month, from: cells[index].date) != month {
+                return "in-month cell outside month"
+            }
+            let gridStart = cells[0].date
+            let offset = gridCal.dateComponents([.day], from: gridStart, to: today).day ?? -1
+            let todayInGrid = (0..<42).contains(offset)
+            let todayCount = cells.filter { gridCal.isDate($0.date, inSameDayAs: today) }.count
+            if todayCount != (todayInGrid ? 1 : 0) {
+                return "today count \(todayCount), expected \(todayInGrid ? 1 : 0)"
+            }
+            if todayInGrid {
+                if !cells[offset].isToday { return "today cell not flagged" }
+                if cells[offset].dayNumber != gridCal.component(.day, from: today) {
+                    return "today day number mismatch"
+                }
+            }
+            return nil
+        }
+
+        property("Weekday header symbols rotate with the calendar first weekday", iterations: 50) { rng in
+            var gridCal = cal
+            gridCal.firstWeekday = rng.int(in: 1...7)
+            let symbols = CalendarGridBuilder.weekdaySymbols(calendar: gridCal)
+            let all = gridCal.veryShortWeekdaySymbols
+            let start = gridCal.firstWeekday - 1
+            let expected = Array(all[start...]) + Array(all[..<start])
+            if symbols != expected {
+                return "symbols \(symbols) != \(expected) for firstWeekday \(gridCal.firstWeekday)"
+            }
+            return symbols.count == 7 ? nil : "expected 7 symbols, got \(symbols.count)"
+        }
+
+        property("Grid cells carry matching lunar annotations when enabled", iterations: 60) { rng in
+            var gridCal = cal
+            gridCal.firstWeekday = rng.int(in: 1...7)
+            let year = rng.int(in: 1901...2099)
+            let month = rng.int(in: 1...12)
+            guard let displayed = gridCal.date(from: DateComponents(year: year, month: month, day: 15, hour: 12)) else {
+                return "could not build month date"
+            }
+            let options = CalendarAnnotationOptions(
+                showLunarCalendar: true,
+                showSolarTerms: false,
+                showStatutoryHolidays: false,
+                holidaysByDate: [:]
+            )
+            let rows = CalendarGridBuilder.buildMonth(for: displayed, calendar: gridCal, today: displayed, annotations: options)
+            for cell in rows.flatMap(\.days) {
+                let comps = gridCal.dateComponents([.year, .month, .day], from: cell.date)
+                guard let y = comps.year, let m = comps.month, let d = comps.day,
+                      let lunar = ChineseCalendar.lunarDate(year: y, month: m, day: d)
+                else { return "missing lunar date for cell \(cell.date)" }
+                if cell.lunarDate != lunar { return "cell lunar mismatch on \(cell.date)" }
+                if let festival = ChineseCalendar.festival(for: lunar) {
+                    if cell.label != CalendarDayLabel(text: festival, kind: .festival) {
+                        return "festival label mismatch on \(cell.date)"
+                    }
+                } else if cell.label != CalendarDayLabel(text: lunar.shortLabel, kind: .lunar) {
+                    return "lunar label mismatch on \(cell.date)"
+                }
+                if cell.badge != nil { return "unexpected badge without holidays on \(cell.date)" }
+            }
+            return nil
+        }
+    }
+
+    private static func testPropertyChineseCalendar() {
+        let festivalMonthDay: [String: (Int, Int)] = [
+            "春节": (1, 1), "元宵节": (1, 15), "龙抬头": (2, 2), "上巳节": (3, 3),
+            "端午节": (5, 5), "七夕节": (7, 7), "中元节": (7, 15), "中秋节": (8, 15),
+            "重阳节": (9, 9), "腊八节": (12, 8), "小年": (12, 23),
+        ]
+        let validFestivals = Set(festivalMonthDay.keys).union(["除夕"])
+
+        property("Every supported lunar day is valid and advances exactly one day at a time", iterations: 1) { _ in
+            var offset = 0
+            var previous: LunarDate?
+            var totalDays = 0
+            var festivalsSeen = Set<String>()
+            var newYearsEveYears = Set<Int>()
+
+            while let lunar = ChineseCalendar.lunarDate(fromOffset: offset) {
+                totalDays += 1
+                if lunar.lunarYear < ChineseCalendar.minYear || lunar.lunarYear > ChineseCalendar.maxYear {
+                    return "lunar year \(lunar.lunarYear) out of range at offset \(offset)"
+                }
+                if !(1...12).contains(lunar.month) {
+                    return "invalid lunar month \(lunar.month) at offset \(offset)"
+                }
+                let monthLength = lunar.isLeapMonth
+                    ? ChineseCalendar.leapMonthDays(lunar.lunarYear)
+                    : ChineseCalendar.monthDays(lunar.lunarYear, month: lunar.month)
+                if lunar.day < 1 || lunar.day > monthLength {
+                    return "invalid lunar day \(lunar.day)/\(monthLength) at offset \(offset): \(lunar)"
+                }
+                if lunar.isLeapMonth && ChineseCalendar.leapMonth(lunar.lunarYear) != lunar.month {
+                    return "leap flag outside leap month at offset \(offset): \(lunar)"
+                }
+                if lunar.monthName.isEmpty || lunar.dayName.isEmpty || lunar.shortLabel.isEmpty {
+                    return "empty lunar display name at offset \(offset): \(lunar)"
+                }
+                let cycle = lunar.cycleYear
+                if !(1...60).contains(cycle) { return "cycle year \(cycle) out of range" }
+                let expectedGanZhi = ChineseCalendarData.heavenlyStems[(cycle - 1) % 10]
+                    + ChineseCalendarData.earthlyBranches[(cycle - 1) % 12]
+                if lunar.ganZhi != expectedGanZhi { return "ganZhi mismatch \(lunar)" }
+                if lunar.zodiac != ChineseCalendarData.zodiacAnimals[(cycle - 1) % 12] {
+                    return "zodiac mismatch \(lunar)"
+                }
+
+                if let festival = ChineseCalendar.festival(for: lunar) {
+                    if !validFestivals.contains(festival) {
+                        return "unexpected festival '\(festival)' at \(lunar)"
+                    }
+                    if lunar.isLeapMonth {
+                        return "festival '\(festival)' must not land on leap month \(lunar)"
+                    }
+                    if festival == "除夕" {
+                        if lunar.month != 12 || lunar.day != ChineseCalendar.monthDays(lunar.lunarYear, month: 12) {
+                            return "除夕 not on the last day of month 12: \(lunar)"
+                        }
+                        newYearsEveYears.insert(lunar.lunarYear)
+                    } else if let pair = festivalMonthDay[festival] {
+                        if lunar.month != pair.0 || lunar.day != pair.1 {
+                            return "festival '\(festival)' at wrong lunar date \(lunar)"
+                        }
+                    }
+                    festivalsSeen.insert(festival)
+                }
+
+                if let prev = previous {
+                    let prevLength = prev.isLeapMonth
+                        ? ChineseCalendar.leapMonthDays(prev.lunarYear)
+                        : ChineseCalendar.monthDays(prev.lunarYear, month: prev.month)
+                    let expected: LunarDate
+                    if prev.day < prevLength {
+                        expected = LunarDate(
+                            lunarYear: prev.lunarYear, month: prev.month,
+                            day: prev.day + 1, isLeapMonth: prev.isLeapMonth)
+                    } else if !prev.isLeapMonth && ChineseCalendar.leapMonth(prev.lunarYear) == prev.month {
+                        expected = LunarDate(
+                            lunarYear: prev.lunarYear, month: prev.month, day: 1, isLeapMonth: true)
+                    } else if prev.month == 12 {
+                        expected = LunarDate(
+                            lunarYear: prev.lunarYear + 1, month: 1, day: 1, isLeapMonth: false)
+                    } else {
+                        expected = LunarDate(
+                            lunarYear: prev.lunarYear, month: prev.month + 1, day: 1, isLeapMonth: false)
+                    }
+                    if lunar != expected {
+                        return "non-consecutive lunar date at offset \(offset): got \(lunar), expected \(expected)"
+                    }
+                } else if lunar != LunarDate(lunarYear: 1900, month: 1, day: 1, isLeapMonth: false) {
+                    return "first supported lunar date is wrong: \(lunar)"
+                }
+                previous = lunar
+                offset += 1
+            }
+
+            let expectedDays = (ChineseCalendar.minYear...ChineseCalendar.maxYear)
+                .reduce(0) { $0 + ChineseCalendar.lunarYearDays($1) }
+            if totalDays != expectedDays {
+                return "walked \(totalDays) days, expected \(expectedDays)"
+            }
+            if festivalsSeen != validFestivals {
+                return "missing festivals: \(validFestivals.subtracting(festivalsSeen))"
+            }
+            let expectedYears = Set(ChineseCalendar.minYear...ChineseCalendar.maxYear)
+            if newYearsEveYears != expectedYears {
+                return "除夕 missing for years \(expectedYears.subtracting(newYearsEveYears))"
+            }
+            return nil
+        }
+
+        property("Lunar year descriptors have plausible month lengths and totals", iterations: 1) { _ in
+            for year in ChineseCalendar.minYear...ChineseCalendar.maxYear {
+                let leap = ChineseCalendar.leapMonth(year)
+                if !(0...12).contains(leap) { return "leap month \(leap) out of range for \(year)" }
+                let leapDays = ChineseCalendar.leapMonthDays(year)
+                if leap == 0 && leapDays != 0 { return "year \(year) has leap days without leap month" }
+                if leap != 0 && !(29...30).contains(leapDays) {
+                    return "year \(year) leap month has \(leapDays) days"
+                }
+                var total = 0
+                for month in 1...12 {
+                    let days = ChineseCalendar.monthDays(year, month: month)
+                    if !(29...30).contains(days) { return "year \(year) month \(month) has \(days) days" }
+                    total += days
+                }
+                total += leapDays
+                if total != ChineseCalendar.lunarYearDays(year) {
+                    return "year \(year) total \(total) != \(ChineseCalendar.lunarYearDays(year))"
+                }
+                if !(353...385).contains(total) { return "year \(year) total \(total) implausible" }
+            }
+            let expectedYears = ChineseCalendar.maxYear - ChineseCalendar.minYear + 1
+            if ChineseCalendarData.lunarInfo.count != expectedYears {
+                return "lunarInfo count \(ChineseCalendarData.lunarInfo.count) != \(expectedYears)"
+            }
+            var pairs = Set<String>()
+            for cycle in 1...60 {
+                let gz = ChineseCalendarData.heavenlyStems[(cycle - 1) % 10]
+                    + ChineseCalendarData.earthlyBranches[(cycle - 1) % 12]
+                if !pairs.insert(gz).inserted { return "duplicate ganZhi \(gz) at cycle \(cycle)" }
+            }
+            if pairs.count != 60 { return "expected 60 unique ganZhi pairs, got \(pairs.count)" }
+            return nil
+        }
+
+        property("Each year lists 24 distinct, increasing solar terms with valid dates", iterations: 1) { _ in
+            let tableDays = ChineseCalendarData.solarTermDays
+            let expectedCount = (ChineseCalendar.maxYear - ChineseCalendar.minYear + 1) * 24
+            if tableDays.count < expectedCount {
+                return "solar term table has \(tableDays.count) entries, expected \(expectedCount)"
+            }
+            if ChineseCalendarData.solarTermNames.count != 24 || ChineseCalendarData.solarTermMonths.count != 24 {
+                return "solar term metadata must have 24 entries"
+            }
+            if Set(ChineseCalendarData.solarTermNames).count != 24 {
+                return "solar term names are not unique"
+            }
+            let cal = utcCalendar
+            for year in ChineseCalendar.minYear...ChineseCalendar.maxYear {
+                var previousDate: Date?
+                var seen = Set<String>()
+                for index in 0..<24 {
+                    let month = ChineseCalendarData.solarTermMonths[index]
+                    let day = Int(tableDays[(year - ChineseCalendar.minYear) * 24 + index])
+                    guard let date = cal.date(from: DateComponents(year: year, month: month, day: day, hour: 12)) else {
+                        return "invalid solar term date \(year)-\(month)-\(day)"
+                    }
+                    if cal.component(.year, from: date) != year
+                        || cal.component(.month, from: date) != month
+                        || cal.component(.day, from: date) != day
+                    {
+                        return "solar term date overflow \(year)-\(month)-\(day) at index \(index)"
+                    }
+                    if let previousDate, date <= previousDate {
+                        return "solar terms out of order in \(year) at index \(index)"
+                    }
+                    let name = ChineseCalendarData.solarTermNames[index]
+                    if !seen.insert(name).inserted { return "duplicate solar term '\(name)' in \(year)" }
+                    if ChineseCalendar.solarTerm(year: year, month: month, day: day) != name {
+                        return "solarTerm lookup mismatch for \(year)-\(month)-\(day)"
+                    }
+                    previousDate = date
+                }
+                if seen != Set(ChineseCalendarData.solarTermNames) {
+                    return "incomplete solar term set in \(year)"
+                }
+                if ChineseCalendar.solarTerm(year: year, month: 1, day: 1) != nil {
+                    return "unexpected solar term on \(year)-01-01"
+                }
+            }
+            return nil
+        }
+    }
+
+    private static func testPropertyHolidayData() {
+        property("Merging a holiday year replaces that year and leaves other years intact", iterations: 150) { rng in
+            var dict: [String: HolidayDay] = [:]
+            for _ in 0..<rng.int(in: 0...6) {
+                let year = rng.int(in: 1900...2100)
+                let key = CalendarAnnotations.dateKey(
+                    year: year, month: rng.int(in: 1...12), day: rng.int(in: 1...28))
+                dict[key] = HolidayDay(name: "旧假期\(rng.int(in: 0...9))", date: key, isOffDay: rng.bool())
+            }
+            let year = rng.int(in: 1900...2100)
+            let days = randomHolidayDays(&rng, year: year)
+            let payload = HolidayYearData(year: year, days: days)
+            let otherYearsBefore = dict.filter { !$0.key.hasPrefix("\(year)-") }
+            HolidayData.merge(payload, into: &dict)
+            let otherYearsAfter = dict.filter { !$0.key.hasPrefix("\(year)-") }
+            if otherYearsAfter != otherYearsBefore { return "merge touched other years" }
+            var expectedYear: [String: HolidayDay] = [:]
+            for day in days { expectedYear[day.date] = day }
+            let actualYear = dict.filter { $0.key.hasPrefix("\(year)-") }
+            if actualYear != expectedYear {
+                return "year \(year) entries mismatch: expected \(expectedYear.count), got \(actualYear.count)"
+            }
+            var twice = dict
+            HolidayData.merge(payload, into: &twice)
+            if twice != dict { return "merge is not idempotent" }
+            return nil
+        }
+
+        property("Holiday payloads merge commutatively, round-trip JSON, and build valid source URLs", iterations: 120) { rng in
+            let yearA = rng.int(in: 1900...2100)
+            var yearB = rng.int(in: 1900...2100)
+            if yearB == yearA { yearB = yearA == 2100 ? 2099 : yearA + 1 }
+            let dataA = HolidayYearData(year: yearA, days: randomHolidayDays(&rng, year: yearA))
+            let dataB = HolidayYearData(year: yearB, days: randomHolidayDays(&rng, year: yearB))
+            var forward: [String: HolidayDay] = [:]
+            var backward: [String: HolidayDay] = [:]
+            HolidayData.merge(dataA, into: &forward)
+            HolidayData.merge(dataB, into: &forward)
+            HolidayData.merge(dataB, into: &backward)
+            HolidayData.merge(dataA, into: &backward)
+            if forward != backward { return "merge order changed the result" }
+
+            guard let encoded = try? JSONEncoder().encode(dataA),
+                  let decoded = try? HolidayData.parse(encoded)
+            else { return "JSON round-trip failed for year \(yearA)" }
+            if decoded != dataA { return "JSON round-trip changed the payload" }
+
+            for template in HolidayData.sourceURLTemplates {
+                guard let url = URL(string: String(format: template, yearA)),
+                      url.scheme == "https", let host = url.host, !host.isEmpty
+                else { return "template '\(template)' did not build an HTTPS URL for \(yearA)" }
+                if !url.absoluteString.contains("\(yearA)") {
+                    return "template '\(template)' omits the year"
+                }
+            }
+            if HolidayData.sourceURLTemplates.count < 2 { return "expected a fallback holiday source" }
+            return nil
+        }
+    }
+
+    private static func testPropertyCalendarAnnotations() {
+        let cal = utcCalendar
+        expectEqual(CalendarDayBadge.rest.text, "休", "Rest badge text")
+        expectEqual(CalendarDayBadge.work.text, "班", "Work badge text")
+        expectEqual(CalendarDayBadge.rest.kind, .holiday, "Rest badge kind")
+        expectEqual(CalendarDayBadge.work.kind, .workday, "Work badge kind")
+
+        property("Random holiday spans follow the documented label, badge, and summary rules", iterations: 120) { rng in
+            let holidays = randomHolidayMap(&rng)
+            let showLunar = rng.bool()
+            let showSolar = rng.bool()
+            let showHolidays = rng.bool()
+            let options = CalendarAnnotationOptions(
+                showLunarCalendar: showLunar,
+                showSolarTerms: showSolar,
+                showStatutoryHolidays: showHolidays,
+                holidaysByDate: holidays
+            )
+
+            var dates = Set<Date>()
+            for key in holidays.keys {
+                guard let date = dateFromKey(key, calendar: cal) else { return "bad holiday key \(key)" }
+                for delta in -1...1 {
+                    if let neighbour = cal.date(byAdding: .day, value: delta, to: date) {
+                        dates.insert(neighbour)
+                    }
+                }
+            }
+            if dates.isEmpty { dates.insert(utcDate(2026, 10, 1)) }
+
+            for date in dates {
+                let comps = cal.dateComponents([.year, .month, .day], from: date)
+                guard let y = comps.year, let m = comps.month, let d = comps.day else { return "bad date" }
+                let key = CalendarAnnotations.dateKey(year: y, month: m, day: d)
+                let holiday = showHolidays ? holidays[key] : nil
+                let lunar = showLunar ? ChineseCalendar.lunarDate(year: y, month: m, day: d) : nil
+                let festival = lunar.flatMap { ChineseCalendar.festival(for: $0) }
+                let solarTerm = showSolar ? ChineseCalendar.solarTerm(year: y, month: m, day: d) : nil
+
+                var isFirstHolidayDay = true
+                if let holiday, holiday.isOffDay,
+                   let previousDate = cal.date(byAdding: .day, value: -1, to: date) {
+                    let prevComps = cal.dateComponents([.year, .month, .day], from: previousDate)
+                    if let py = prevComps.year, let pm = prevComps.month, let pd = prevComps.day {
+                        let prevKey = CalendarAnnotations.dateKey(year: py, month: pm, day: pd)
+                        if let previous = holidays[prevKey], previous.name == holiday.name, previous.isOffDay {
+                            isFirstHolidayDay = false
+                        }
+                    }
+                }
+
+                var expectedBadge: CalendarDayBadge?
+                var showsHolidayName = false
+                if let holiday {
+                    if holiday.isOffDay {
+                        if isFirstHolidayDay {
+                            showsHolidayName = !holiday.name.isEmpty
+                        } else if festival == nil {
+                            expectedBadge = .rest
+                        }
+                    } else {
+                        expectedBadge = .work
+                    }
+                }
+                let expectedLabel: CalendarDayLabel?
+                if let festival {
+                    expectedLabel = CalendarDayLabel(text: festival, kind: .festival)
+                } else if let solarTerm {
+                    expectedLabel = CalendarDayLabel(text: solarTerm, kind: .solarTerm)
+                } else if showsHolidayName, let holiday {
+                    expectedLabel = CalendarDayLabel(text: holiday.name, kind: .holiday)
+                } else if let lunar {
+                    expectedLabel = CalendarDayLabel(text: lunar.shortLabel, kind: .lunar)
+                } else {
+                    expectedLabel = nil
+                }
+                let expectedSummary: String?
+                if let festival {
+                    expectedSummary = festival
+                } else if let holiday, !holiday.isOffDay {
+                    expectedSummary = "调休上班"
+                } else if let solarTerm {
+                    expectedSummary = solarTerm
+                } else if let holiday, holiday.isOffDay, !holiday.name.isEmpty {
+                    expectedSummary = holiday.name
+                } else if let lunar {
+                    expectedSummary = lunar.monthDayName
+                } else {
+                    expectedSummary = nil
+                }
+
+                for hour in [0, 12, 23] {
+                    let minute = hour == 23 ? 59 : 0
+                    let stamp = cal.date(bySettingHour: hour, minute: minute, second: 0, of: date) ?? date
+                    let annotation = CalendarAnnotations.annotation(for: stamp, calendar: cal, options: options)
+                    if annotation.lunar != lunar {
+                        return "lunar mismatch at \(key) hour \(hour)"
+                    }
+                    if annotation.label != expectedLabel {
+                        return "label \(String(describing: annotation.label)) != \(String(describing: expectedLabel)) at \(key) hour \(hour)"
+                    }
+                    if annotation.badge != expectedBadge {
+                        return "badge \(String(describing: annotation.badge)) != \(String(describing: expectedBadge)) at \(key) hour \(hour)"
+                    }
+                    let summary = CalendarAnnotations.summary(for: stamp, calendar: cal, options: options)
+                    if summary != expectedSummary {
+                        return "summary \(String(describing: summary)) != \(String(describing: expectedSummary)) at \(key) hour \(hour)"
+                    }
+                }
+
+                let annotation = CalendarAnnotations.annotation(for: date, calendar: cal, options: options)
+                if let label = annotation.label, label.text.isEmpty { return "empty label text at \(key)" }
+                if !showHolidays && annotation.badge != nil { return "badge leaked when holidays disabled at \(key)" }
+                if !showHolidays && annotation.label?.kind == .holiday {
+                    return "holiday label leaked when holidays disabled at \(key)"
+                }
+                if annotation.label?.kind == .workday { return "workday label should use the badge at \(key)" }
+                if !showLunar && annotation.lunar != nil { return "lunar leaked when disabled at \(key)" }
+                if !showLunar && annotation.label?.kind == .festival {
+                    return "festival leaked when lunar disabled at \(key)"
+                }
+                if !showSolar && annotation.label?.kind == .solarTerm {
+                    return "solar term leaked when disabled at \(key)"
+                }
+                if annotation.badge == .rest, let day = holidays[key], !day.isOffDay {
+                    return "rest badge on workday at \(key)"
+                }
+                if annotation.badge == .work, let day = holidays[key], day.isOffDay {
+                    return "work badge on off day at \(key)"
+                }
+            }
+            return nil
+        }
+    }
+
+    private static func testPropertyDesignAccessibility() {
+        let light = NSAppearance(named: .aqua)!
+        let dark = NSAppearance(named: .darkAqua)!
+
+        property("Contrast ratio obeys symmetry, bounds, and the multiplicative law", iterations: 250) { rng in
+            let a = rng.color()
+            let b = rng.color()
+            let c = rng.color()
+            let ab = Design.contrastRatio(a, b)
+            if abs(ab - Design.contrastRatio(b, a)) > 0.0001 { return "asymmetric contrast" }
+            if ab < 1 - 0.0001 { return "contrast below 1: \(ab)" }
+            if abs(Design.contrastRatio(a, a) - 1) > 0.0001 { return "self contrast != 1" }
+            let ac = Design.contrastRatio(a, c)
+            let product = ab * Design.contrastRatio(b, c)
+            if ac > product + 0.0001 { return "contrast \(ac) exceeds product \(product)" }
+            for color in [a, b, c] {
+                let luminance = Design.relativeLuminance(color)
+                if luminance < -0.0001 || luminance > 1.0001 {
+                    return "luminance out of range: \(luminance)"
+                }
+            }
+            let g1 = rng.double(in: 0...1)
+            let g2 = g1 + rng.double(in: 0...(1 - g1))
+            let l1 = Design.relativeLuminance(NSColor(white: CGFloat(g1), alpha: 1))
+            let l2 = Design.relativeLuminance(NSColor(white: CGFloat(g2), alpha: 1))
+            if l2 < l1 - 0.0001 { return "gray luminance not monotonic: \(l1) > \(l2)" }
+            return nil
+        }
+
+        property("Event colors clamp to at least 3:1 and leave readable colors untouched", iterations: 250) { rng in
+            let color = rng.color()
+            for isDark in [false, true] {
+                let base = isDark ? Design.darkPopoverBase : Design.lightPopoverBase
+                let before = Design.contrastRatio(color, base)
+                let adjusted = Design.adjustedEventColor(color, isDark: isDark)
+                let after = Design.contrastRatio(adjusted, base)
+                if before >= 3.0 && after < before - 0.0001 {
+                    return "altered readable color (before \(before), after \(after), dark=\(isDark))"
+                }
+                if after < 3.0 - 0.0001 {
+                    return "clamped color still below 3:1: \(after) for \(color) dark=\(isDark)"
+                }
+                let twice = Design.adjustedEventColor(adjusted, isDark: isDark)
+                if abs(Design.relativeLuminance(twice) - Design.relativeLuminance(adjusted)) > 0.0005 {
+                    return "adjustment is not idempotent for \(color) dark=\(isDark)"
+                }
+            }
+            return nil
+        }
+
+        property("Accent foreground keeps at least 3:1 for every accent color", iterations: 300) { rng in
+            let accent = rng.bool()
+                ? NSColor(white: CGFloat(rng.double(in: 0.45...0.75)), alpha: 1)
+                : rng.color()
+            let foreground = Design.accentForegroundColor(for: accent)
+            let ratio = Design.contrastRatio(foreground, accent)
+            if ratio < 3.0 - 0.001 {
+                return "accent luminance \(Design.relativeLuminance(accent)) foreground contrast \(ratio)"
+            }
+            let resolvedForeground = foreground.usingColorSpace(.sRGB) ?? foreground
+            let isWhite = abs(resolvedForeground.redComponent - 1) < 0.001
+                && abs(resolvedForeground.greenComponent - 1) < 0.001
+                && abs(resolvedForeground.blueComponent - 1) < 0.001
+            let isLightAccent = Design.relativeLuminance(accent) > Design.accentDarkForegroundThreshold
+            if isLightAccent && isWhite { return "light accent received white foreground" }
+            if !isLightAccent && !isWhite { return "dark accent received dark foreground" }
+            return nil
+        }
+
+        property("Popover tokens keep readable contrast and hierarchy over any backdrop", iterations: 200) { rng in
+            let backdrop: NSColor
+            switch rng.int(in: 0...3) {
+            case 0:
+                backdrop = .white
+            case 1:
+                backdrop = .black
+            case 2:
+                backdrop = NSColor(
+                    srgbRed: CGFloat(rng.bool() ? 1 : 0),
+                    green: CGFloat(rng.bool() ? 1 : 0),
+                    blue: CGFloat(rng.bool() ? 1 : 0),
+                    alpha: 1
+                )
+            default:
+                backdrop = rng.color()
+            }
+            for (appearance, modeName, base) in [
+                (light, "light", Design.lightPopoverBase),
+                (dark, "dark", Design.darkPopoverBase),
+            ] {
+                let background = resolvedColor(Design.popoverBackground, appearance: appearance)
+                if background.alphaComponent < 0.9 {
+                    return "\(modeName) popover background alpha \(background.alphaComponent) < 0.9"
+                }
+                let surface = composite(background, over: backdrop)
+                func ratio(_ token: Color) -> CGFloat {
+                    let foreground = resolvedColor(token, appearance: appearance)
+                    return Design.contrastRatio(composite(foreground, over: surface), surface)
+                }
+                let secondary = ratio(Design.popoverSecondaryText)
+                let auxiliary = ratio(Design.popoverAuxiliaryText)
+                let tertiary = ratio(Design.popoverTertiaryText)
+                if secondary < 4.5 - 0.001 { return "\(modeName) secondary \(secondary) < 4.5 over \(backdrop)" }
+                if auxiliary < 4.0 - 0.001 { return "\(modeName) auxiliary \(auxiliary) < 4.0 over \(backdrop)" }
+                if tertiary < 2.5 - 0.001 { return "\(modeName) tertiary \(tertiary) < 2.5 over \(backdrop)" }
+                if !(secondary > auxiliary && auxiliary > tertiary) {
+                    return "\(modeName) text hierarchy inverted: \(secondary) / \(auxiliary) / \(tertiary)"
+                }
+                let accentTokens: [(String, Color)] = [
+                    ("festival", Design.festivalRed),
+                    ("workday", Design.workdayOrange),
+                    ("solarTerm", Design.solarTermGreen),
+                ]
+                for (name, token) in accentTokens {
+                    let value = ratio(token)
+                    if value < 4.5 - 0.001 { return "\(modeName) \(name) \(value) < 4.5 over \(backdrop)" }
+                }
+                let liveText = ratio(Design.liveTextGreen)
+                if liveText < 4.0 - 0.001 { return "\(modeName) liveTextGreen \(liveText) < 4.0 over \(backdrop)" }
+                let sun = ratio(Design.clockDaySun)
+                let moon = ratio(Design.clockNightMoon)
+                if sun < 2.8 - 0.001 || moon < 2.8 - 0.001 {
+                    return "\(modeName) clock icon contrast too low: sun \(sun), moon \(moon)"
+                }
+                for (name, token) in [("sun", Design.clockDaySun), ("moon", Design.clockNightMoon)] {
+                    let baseRatio = Design.contrastRatio(resolvedColor(token, appearance: appearance), base)
+                    if baseRatio < 3.0 - 0.001 {
+                        return "\(modeName) \(name) base contrast \(baseRatio) < 3.0"
+                    }
+                }
+                let actionGreen = resolvedColor(Design.liveActionGreen, appearance: appearance)
+                if actionGreen.alphaComponent < 0.99 { return "\(modeName) liveActionGreen is translucent" }
+                let whiteOnGreen = Design.contrastRatio(.white, actionGreen)
+                if whiteOnGreen < 4.5 - 0.001 {
+                    return "\(modeName) white on liveActionGreen is \(whiteOnGreen) < 4.5"
+                }
+                let cardFill = composite(resolvedColor(Design.popoverCardFill, appearance: appearance), over: surface)
+                let cardHover = composite(resolvedColor(Design.popoverCardHoverFill, appearance: appearance), over: surface)
+                let cardStroke = composite(resolvedColor(Design.popoverCardStroke, appearance: appearance), over: surface)
+                let fillContrast = Design.contrastRatio(cardFill, surface)
+                let hoverContrast = Design.contrastRatio(cardHover, surface)
+                let strokeContrast = Design.contrastRatio(cardStroke, surface)
+                if fillContrast <= 1.0 { return "\(modeName) card fill invisible over \(backdrop): \(fillContrast)" }
+                if hoverContrast <= fillContrast {
+                    return "\(modeName) hover \(hoverContrast) not above fill \(fillContrast)"
+                }
+                if strokeContrast <= fillContrast {
+                    return "\(modeName) stroke \(strokeContrast) not above fill \(fillContrast)"
+                }
+            }
+            return nil
+        }
+    }
+
+    private static func testPropertyPopoverChromeShape() {
+        property("Popover chrome stays inside its bounds and clamps the arrow to rounded corners", iterations: 200) { rng in
+            let width = CGFloat(rng.double(in: 120...520))
+            let height = CGFloat(rng.double(in: 100...420))
+            let cornerRadius = CGFloat(rng.double(in: 4...20))
+            let arrowWidth = CGFloat(rng.double(in: 12...36))
+            let arrowHeight = CGFloat(rng.double(in: 5...16))
+            let requestedCenter = CGFloat(rng.double(in: -200...(Double(width) + 200)))
+            let rect = CGRect(x: 0, y: 0, width: width, height: height)
+
+            let shape = PopoverChromeShape(
+                cornerRadius: cornerRadius,
+                arrowWidth: arrowWidth,
+                arrowHeight: arrowHeight,
+                arrowCenterX: requestedCenter
+            )
+            let path = shape.path(in: rect)
+            let bounds = path.boundingRect
+            if bounds.minX < -0.01 || bounds.maxX > width + 0.01 || bounds.maxY > height + 0.01 {
+                return "path escapes rect: \(bounds) in \(rect)"
+            }
+            if abs(bounds.minX) > 0.01 || abs(bounds.maxX - width) > 0.01 || abs(bounds.maxY - height) > 0.01 {
+                return "path does not span the rect: \(bounds)"
+            }
+            if bounds.minY < -0.01 || bounds.minY > 2.01 {
+                return "arrow tip is off the top edge: \(bounds.minY)"
+            }
+
+            let bodyHeight = height - arrowHeight
+            let radius = min(cornerRadius, width / 2, bodyHeight / 2)
+            let halfArrow = arrowWidth / 2
+            let minCenter = radius + halfArrow
+            let maxCenter = width - radius - halfArrow
+            let clampedCenter = min(max(requestedCenter, minCenter), maxCenter)
+            let tipY = max(1.0, arrowHeight * 0.5)
+            if !path.contains(CGPoint(x: clampedCenter, y: tipY)) {
+                return "arrow tip missing at center \(clampedCenter) (requested \(requestedCenter))"
+            }
+            if !path.contains(CGPoint(x: width / 2, y: arrowHeight + bodyHeight * 0.5)) {
+                return "body center missing from path"
+            }
+            let outside: [CGPoint] = [
+                CGPoint(x: -2, y: height / 2),
+                CGPoint(x: width + 2, y: height / 2),
+                CGPoint(x: width / 2, y: -2),
+                CGPoint(x: width / 2, y: height + 2),
+                CGPoint(x: 0.5, y: arrowHeight + 0.5),
+                CGPoint(x: width - 0.5, y: arrowHeight + 0.5),
+                CGPoint(x: 0.5, y: height - 0.5),
+                CGPoint(x: width - 0.5, y: height - 0.5),
+            ]
+            for point in outside where path.contains(point) {
+                return "path unexpectedly contains \(point)"
+            }
+            let leftX = clampedCenter - halfArrow - 3
+            let rightX = clampedCenter + halfArrow + 3
+            if leftX >= 1 {
+                if path.contains(CGPoint(x: leftX, y: 1)) { return "path contains point left of arrow: \(leftX)" }
+            } else if rightX <= width - 1 {
+                if path.contains(CGPoint(x: rightX, y: 1)) { return "path contains point right of arrow: \(rightX)" }
+            } else {
+                return "no room beside arrow for geometry \(rect)"
+            }
+            // Extreme offsets saturate to the clamped corners.
+            let farLeftShape = PopoverChromeShape(
+                cornerRadius: cornerRadius, arrowWidth: arrowWidth, arrowHeight: arrowHeight,
+                arrowCenterX: -10_000)
+            let farLeft = farLeftShape.path(in: rect)
+            if !farLeft.contains(CGPoint(x: minCenter, y: tipY)) {
+                return "far-left arrow not clamped to minCenter"
+            }
+            let farLeftSideX = minCenter + halfArrow + 3
+            if farLeftSideX <= width - 1 && farLeft.contains(CGPoint(x: farLeftSideX, y: 1)) {
+                return "far-left arrow is wider than expected"
+            }
+            let farRightShape = PopoverChromeShape(
+                cornerRadius: cornerRadius, arrowWidth: arrowWidth, arrowHeight: arrowHeight,
+                arrowCenterX: width + 10_000)
+            let farRight = farRightShape.path(in: rect)
+            if !farRight.contains(CGPoint(x: maxCenter, y: tipY)) {
+                return "far-right arrow not clamped to maxCenter"
+            }
+            let farRightSideX = maxCenter - halfArrow - 3
+            if farRightSideX >= 1 && farRight.contains(CGPoint(x: farRightSideX, y: 1)) {
+                return "far-right arrow is wider than expected"
+            }
+            return nil
+        }
+
+        // Regression: switching dates shrinks the content; the panel must follow without leaving blank space.
+        property("The panel follows content height while keeping its top edge anchored", iterations: 250) { rng in
+            let current = NSRect(
+                x: rng.double(in: -2000...2000),
+                y: rng.double(in: -2000...2000),
+                width: Design.popoverWidth + PopoverChromeMetrics.shadowPadding * 2,
+                height: rng.double(in: 100...900)
+            )
+            let contentHeight = CGFloat(rng.double(in: 40...900))
+            let resized = PopoverChromeMetrics.resizedFrame(current: current, contentHeight: contentHeight)
+            if abs(resized.maxY - current.maxY) > 0.001 {
+                return "top edge moved: \(resized.maxY) != \(current.maxY)"
+            }
+            if resized.minX != current.minX || resized.width != current.width {
+                return "horizontal geometry changed"
+            }
+            let chrome = PopoverChromeMetrics.arrowHeight + PopoverChromeMetrics.shadowPadding * 2
+            if abs(resized.height - (contentHeight + chrome)) > 0.001 {
+                return "height \(resized.height) != \(contentHeight + chrome)"
+            }
+            let bodyHeight = resized.height - chrome
+            if abs(bodyHeight - contentHeight) > 0.001 {
+                return "content area \(bodyHeight) != \(contentHeight)"
+            }
+            let again = PopoverChromeMetrics.resizedFrame(current: resized, contentHeight: contentHeight)
+            if abs(again.minY - resized.minY) > 0.001 || abs(again.height - resized.height) > 0.001 {
+                return "resize is not idempotent"
+            }
+            let grown = PopoverChromeMetrics.resizedFrame(current: resized, contentHeight: contentHeight + 100)
+            if abs(grown.maxY - current.maxY) > 0.001 { return "growth detached from the menu bar" }
+            return nil
+        }
+    }
+
+    private static func testPropertyPopoverTogglePolicy() {
+        property("Status item clicks close when shown and only reopen after the auto-close guard", iterations: 300) { rng in
+            let guardInterval = rng.pick([0.05, 0.2, 0.25, 0.4])
+            let isShown = rng.bool()
+            let delta = rng.double(in: -1...2)
+            let action = PopoverTogglePolicy.action(
+                isShown: isShown, secondsSinceClose: delta, guardInterval: guardInterval
+            )
+            let expected: PopoverTogglePolicy.Action = isShown
+                ? .close
+                : (delta < guardInterval ? .ignore : .open)
+            if action != expected {
+                return "action \(action) != \(expected) (shown=\(isShown), delta=\(delta), guard=\(guardInterval))"
+            }
+            let earlier = rng.double(in: -1...0.5)
+            let later = earlier + rng.double(in: 0...1)
+            let earlierAction = PopoverTogglePolicy.action(
+                isShown: false, secondsSinceClose: earlier, guardInterval: guardInterval)
+            let laterAction = PopoverTogglePolicy.action(
+                isShown: false, secondsSinceClose: later, guardInterval: guardInterval)
+            if earlierAction == .open && laterAction != .open {
+                return "opening is not monotonic in elapsed time"
+            }
+            return nil
+        }
+
+        property("A click arriving right after an auto-close never reopens the panel", iterations: 200) { rng in
+            let guardInterval = PopoverTogglePolicy.autoCloseGuard
+            let delta = rng.double(in: 0...(guardInterval * 0.999))
+            let action = PopoverTogglePolicy.action(
+                isShown: false, secondsSinceClose: delta, guardInterval: guardInterval)
+            if action != .ignore {
+                return "click at delta \(delta) after auto-close gave \(action)"
+            }
+            if PopoverTogglePolicy.action(
+                isShown: false, secondsSinceClose: guardInterval, guardInterval: guardInterval) != .open
+            {
+                return "panel never reopens after the guard interval"
+            }
+            if PopoverTogglePolicy.action(
+                isShown: true, secondsSinceClose: 0, guardInterval: guardInterval) != .close
+            {
+                return "click on visible panel did not close"
+            }
+            return nil
+        }
+    }
+
+    private static func testPropertyMeetingReminderPolicy() {
+        property("Reminder eligibility matches the lead window and event flags", iterations: 300) { rng in
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let isAllDay = rng.double(in: 0...1) < 0.12
+            let isDeclined = rng.double(in: 0...1) < 0.12
+            let hasMeetingLink = rng.bool()
+            let onlyWithMeetingLink = rng.bool()
+            let alreadyNotified = rng.double(in: 0...1) < 0.12
+            let lead = rng.pick([0.0, 30.0, 60.0, 120.0, 300.0, 900.0])
+            let startOffset = rng.double(in: -180...(lead + 240))
+            let duration = rng.double(in: 60...7200)
+            let start = now.addingTimeInterval(startOffset)
+            let end = start.addingTimeInterval(duration)
+            let fired = MeetingReminderPolicy.shouldTrigger(
+                isAllDay: isAllDay, isDeclined: isDeclined, hasMeetingLink: hasMeetingLink,
+                startDate: start, endDate: end, now: now,
+                leadTimeSeconds: lead, onlyWithMeetingLink: onlyWithMeetingLink,
+                alreadyNotified: alreadyNotified
+            )
+            let remaining = start.timeIntervalSince(now)
+            let expected = !alreadyNotified && !isAllDay && !isDeclined
+                && (!onlyWithMeetingLink || hasMeetingLink)
+                && remaining <= lead && remaining >= -60 && end > now
+            if fired != expected {
+                return "fired=\(fired) expected=\(expected) remaining=\(remaining) lead=\(lead) duration=\(duration)"
+            }
+            if (isAllDay || isDeclined || alreadyNotified) && fired {
+                return "blocked event fired"
+            }
+            let largerLead = lead + rng.double(in: 0...1200)
+            let wider = MeetingReminderPolicy.shouldTrigger(
+                isAllDay: isAllDay, isDeclined: isDeclined, hasMeetingLink: hasMeetingLink,
+                startDate: start, endDate: end, now: now,
+                leadTimeSeconds: largerLead, onlyWithMeetingLink: onlyWithMeetingLink,
+                alreadyNotified: alreadyNotified
+            )
+            if fired && !wider { return "larger lead disabled reminder" }
+            if onlyWithMeetingLink {
+                let relaxed = MeetingReminderPolicy.shouldTrigger(
+                    isAllDay: isAllDay, isDeclined: isDeclined, hasMeetingLink: hasMeetingLink,
+                    startDate: start, endDate: end, now: now,
+                    leadTimeSeconds: lead, onlyWithMeetingLink: false,
+                    alreadyNotified: alreadyNotified
+                )
+                if fired && !relaxed { return "relaxing link filter disabled reminder" }
+            }
+            return nil
+        }
+
+        property("Each eligible event has one contiguous reminder window", iterations: 120) { rng in
+            let base = Date(timeIntervalSince1970: 1_800_000_000)
+            let lead = rng.double(in: 30...600)
+            let duration = rng.double(in: 61...3600)
+            let start = base.addingTimeInterval(rng.double(in: 0...600))
+            let end = start.addingTimeInterval(duration)
+            let from = start.addingTimeInterval(-lead - 120)
+            let span = lead + duration + 300
+            var seenTrue = false
+            var sawFalseAfterTrue = false
+            var trueCount = 0
+            for step in 0..<25 {
+                let now = from.addingTimeInterval(span * Double(step) / 24)
+                let fired = MeetingReminderPolicy.shouldTrigger(
+                    isAllDay: false, isDeclined: false, hasMeetingLink: true,
+                    startDate: start, endDate: end, now: now,
+                    leadTimeSeconds: lead, onlyWithMeetingLink: true, alreadyNotified: false
+                )
+                if fired {
+                    if sawFalseAfterTrue { return "fired again after the window closed at step \(step)" }
+                    seenTrue = true
+                    trueCount += 1
+                } else if seenTrue {
+                    sawFalseAfterTrue = true
+                }
+            }
+            if trueCount == 0 { return "eligible event never fired in its window" }
+            return nil
+        }
+    }
+
+    private static func testPropertyUpdater() {
+        property("SemVer parsing round-trips prefixes, suffixes, and two-part versions", iterations: 250) { rng in
+            let major = rng.int(in: 0...40)
+            let minor = rng.int(in: 0...40)
+            let patch = rng.int(in: 0...40)
+            let prefix = rng.pick(["", "v", "V", " v", "  "])
+            let suffix = rng.pick(["", "-beta.1", "+build.7", "-rc.3+sha.abc", "  "])
+            let raw = "\(prefix)\(major).\(minor).\(patch)\(suffix)"
+            guard let parsed = SemVer(raw) else { return "failed to parse '\(raw)'" }
+            if parsed.major != major || parsed.minor != minor || parsed.patch != patch {
+                return "parsed \(parsed) != \(major).\(minor).\(patch) from '\(raw)'"
+            }
+            if parsed.description != "\(major).\(minor).\(patch)" {
+                return "description '\(parsed.description)' mismatch"
+            }
+            if SemVer(parsed.description) != parsed { return "description does not reparse" }
+            if let short = SemVer("\(major).\(minor)"),
+               short.major != major || short.minor != minor || short.patch != 0 {
+                return "two-part version parsed incorrectly: \(short)"
+            }
+            return nil
+        }
+
+        property("SemVer ordering matches component tuples and supports isNewerVersion", iterations: 250) { rng in
+            var raws: [String] = []
+            for _ in 0..<3 {
+                let raw = "\(rng.int(in: 0...6)).\(rng.int(in: 0...6)).\(rng.int(in: 0...6))"
+                raws.append(raw)
+            }
+            let versions = raws.compactMap(SemVer.init)
+            if versions.count != 3 { return "failed to parse \(raws)" }
+            func tuple(_ version: SemVer) -> [Int] { [version.major, version.minor, version.patch] }
+            for i in 0..<3 {
+                for j in 0..<3 {
+                    let expected = tuple(versions[i]).lexicographicallyPrecedes(tuple(versions[j]))
+                    if (versions[i] < versions[j]) != expected {
+                        return "order mismatch \(raws[i]) vs \(raws[j])"
+                    }
+                    let newer = UpdatePolicy.isNewerVersion(remote: raws[i], current: raws[j])
+                    if newer != (versions[i] > versions[j]) {
+                        return "isNewerVersion mismatch \(raws[i]) vs \(raws[j])"
+                    }
+                    if newer && UpdatePolicy.isNewerVersion(remote: raws[j], current: raws[i]) {
+                        return "asymmetric isNewerVersion \(raws[i]) vs \(raws[j])"
+                    }
+                }
+                if versions[i] < versions[i] { return "irreflexive ordering violated" }
+            }
+            if versions[0] < versions[1], versions[1] < versions[2], !(versions[0] < versions[2]) {
+                return "transitivity violated"
+            }
+            for junk in ["", "abc", "1", "1.2.3.4", "-1.0.0", "1.-2.3", "1.2.x", "v"] {
+                if SemVer(junk) != nil { return "invalid '\(junk)' accepted" }
+                if UpdatePolicy.isNewerVersion(remote: junk, current: "1.2.3") {
+                    return "isNewerVersion accepted invalid remote '\(junk)'"
+                }
+            }
+            return nil
+        }
+
+        property("Download URL trust and SHA-256 validation follow their security rules", iterations: 250) { rng in
+            let trustedHosts = ["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+            let subdomain = rng.text(length: rng.int(in: 1...8), from: Array("abcdefghijklmnopqrstuvwxyz0123456789"))
+                + ".githubusercontent.com"
+            let untrustedHosts = [
+                "example.com", "github.com.evil.com", "evilgithub.com",
+                "githubusercontent.com.evil.com", "raw.githubusercontent.com.evil.net",
+            ]
+            let host = rng.bool() ? rng.pick(trustedHosts + [subdomain]) : rng.pick(untrustedHosts)
+            let scheme = rng.pick(["https", "http", "HTTPS", "HTTP", "ftp"])
+            guard let url = URL(string: "\(scheme)://\(host)/godruoyi/Kalo/releases/download/v1.0.0/Kalo.zip") else {
+                return "could not build URL for \(scheme)://\(host)"
+            }
+            let trusted = UpdatePolicy.isTrustedDownloadURL(url)
+            let allowedHost = trustedHosts.contains(host) || host.hasSuffix(".githubusercontent.com")
+            let expected = scheme.lowercased() == "https" && allowedHost
+            if trusted != expected { return "trusted \(trusted) != \(expected) for \(url)" }
+            let override = UpdatePolicy.isTrustedDownloadURL(url, allowCustomOverride: true)
+            let expectedOverride = ["https", "http"].contains(scheme.lowercased())
+            if override != expectedOverride { return "override \(override) != \(expectedOverride) for \(url)" }
+            let fileURL = URL(fileURLWithPath: "/tmp/Kalo.zip")
+            if !UpdatePolicy.isTrustedDownloadURL(fileURL, allowCustomOverride: true) {
+                return "file override rejected"
+            }
+            if UpdatePolicy.isTrustedDownloadURL(fileURL) { return "file URL trusted without override" }
+
+            let hexAlphabet = Array("0123456789abcdefABCDEF")
+            let validHash = rng.text(length: 64, from: hexAlphabet)
+            let leading = String(repeating: " ", count: rng.int(in: 0...3))
+            let trailing = String(repeating: rng.pick([" ", "\t", "\n"]), count: rng.int(in: 0...2))
+            if !UpdatePolicy.isValidSHA256Hex(leading + validHash + trailing) {
+                return "valid hash rejected"
+            }
+            let wrongLength = String(validHash.dropLast(rng.int(in: 1...10)))
+            if UpdatePolicy.isValidSHA256Hex(wrongLength) { return "wrong-length hash accepted" }
+            var chars = Array(validHash)
+            chars[rng.int(in: 0...63)] = rng.pick(["g", "z", "-", "_", "!", "中"])
+            if UpdatePolicy.isValidSHA256Hex(String(chars)) { return "non-hex hash accepted" }
+            return nil
+        }
+
+        property("Update manifests round-trip through JSON for any archive set", iterations: 100) { rng in
+            let version = "\(rng.int(in: 0...9)).\(rng.int(in: 0...9)).\(rng.int(in: 0...9))"
+            let hexAlphabet = Array("0123456789abcdef")
+            var archives: [String: UpdateManifest.Archive] = [:]
+            if rng.bool() {
+                archives["arm64"] = UpdateManifest.Archive(
+                    url: "https://github.com/godruoyi/Kalo/releases/download/v\(version)/Kalo-darwin-arm64.zip",
+                    sha256: rng.text(length: 64, from: hexAlphabet)
+                )
+            }
+            if rng.bool() {
+                archives["amd64"] = UpdateManifest.Archive(
+                    url: "https://github.com/godruoyi/Kalo/releases/download/v\(version)/Kalo-darwin-amd64.zip",
+                    sha256: rng.text(length: 64, from: hexAlphabet)
+                )
+            }
+            let manifest = UpdateManifest(
+                version: version,
+                tag: "v\(version)",
+                publishedAt: rng.bool() ? "2026-12-22T08:00:00Z" : nil,
+                releaseURL: rng.bool() ? "https://github.com/godruoyi/Kalo/releases/tag/v\(version)" : nil,
+                archives: archives
+            )
+            guard let encoded = try? JSONEncoder().encode(manifest),
+                  let decoded = try? JSONDecoder().decode(UpdateManifest.self, from: encoded)
+            else { return "manifest failed to round-trip" }
+            if decoded != manifest { return "manifest changed during round-trip" }
+            return nil
+        }
     }
 }
 #endif

@@ -177,10 +177,13 @@ enum Design {
         return Color(nsColor: dynamic)
     }
 
+    /// Relative luminance above which white text falls below 3:1 on an accent background.
+    static let accentDarkForegroundThreshold: CGFloat = 0.30
+
     /// Picks white or dark text for content drawn on a system-accent background.
     static func accentForegroundColor(for accent: NSColor) -> NSColor {
         let resolved = accent.usingColorSpace(.sRGB) ?? accent
-        return relativeLuminance(resolved) > 0.35
+        return relativeLuminance(resolved) > accentDarkForegroundThreshold
             ? NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: 1)
             : .white
     }

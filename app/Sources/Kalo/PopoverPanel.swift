@@ -115,9 +115,44 @@ struct PopoverChromeView<Content: View>: View {
             .shadow(color: .black.opacity(0.22), radius: 10, x: 0, y: 4)
 
             content
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, arrowHeight)
         }
         .padding(shadowPadding)
+    }
+}
+
+/// Hosting controller that reports SwiftUI's preferred content size whenever layout changes.
+///
+/// `NSHostingController` with `.preferredContentSize` keeps `preferredContentSize` in sync with
+/// SwiftUI content, but does not emit KVO or preference updates for it. Overriding `viewDidLayout`
+/// gives the panel a reliable signal to follow content height changes (date switching, event
+/// list, update banner).
+@MainActor
+final class PopoverHostingController<Content: View>: NSHostingController<Content> {
+    var onPreferredSizeChange: (@MainActor (CGSize) -> Void)?
+
+    private var lastReportedSize: CGSize = .zero
+    private var pendingSize: CGSize = .zero
+    private var isReportScheduled = false
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        let size = preferredContentSize
+        guard size.width > 0, size.height > 0,
+              abs(size.width - lastReportedSize.width) > 0.5
+                || abs(size.height - lastReportedSize.height) > 0.5
+        else { return }
+        lastReportedSize = size
+        pendingSize = size
+        guard !isReportScheduled else { return }
+        isReportScheduled = true
+        // Coalesce rapid layout changes and defer resizing until after the layout pass.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isReportScheduled = false
+            self.onPreferredSizeChange?(self.pendingSize)
+        }
     }
 }
 
@@ -127,6 +162,46 @@ enum PopoverChromeMetrics {
     static let arrowWidth: CGFloat = 24
     static let arrowHeight: CGFloat = 10
     static let shadowPadding: CGFloat = 18
+
+    static func panelHeight(contentHeight: CGFloat) -> CGFloat {
+        contentHeight + arrowHeight + shadowPadding * 2
+    }
+
+    /// Resizes a panel to fit new content while keeping its top edge (and arrow tip) anchored.
+    static func resizedFrame(current: NSRect, contentHeight: CGFloat) -> NSRect {
+        let height = panelHeight(contentHeight: contentHeight)
+        return NSRect(
+            x: current.minX,
+            y: current.maxY - height,
+            width: current.width,
+            height: height
+        )
+    }
+}
+
+/// Decides what a status item click should do for the calendar panel.
+///
+/// Clicking the status item can auto-close the panel earlier in the same mouseDown (the app
+/// resigns active), before the button action runs. The close timestamp guard makes that click
+/// count as a dismissal instead of immediately reopening the panel.
+enum PopoverTogglePolicy {
+    static let autoCloseGuard: TimeInterval = 0.25
+
+    enum Action: Equatable {
+        case open
+        case close
+        case ignore
+    }
+
+    static func action(
+        isShown: Bool,
+        secondsSinceClose: TimeInterval,
+        guardInterval: TimeInterval = autoCloseGuard
+    ) -> Action {
+        if isShown { return .close }
+        if secondsSinceClose < guardInterval { return .ignore }
+        return .open
+    }
 }
 
 /// Borderless panel that can become key while Kalo stays an accessory app.
@@ -161,7 +236,7 @@ final class PopoverPanel: NSPanel {
 @MainActor
 final class PopoverPanelController {
     private let panel: PopoverPanel
-    private let hostingView: NSHostingView<PopoverChromeView<AnyView>>
+    private let hostingController: PopoverHostingController<PopoverChromeView<AnyView>>
     private let model = PopoverChromeModel()
     private var escapeMonitor: Any?
 
@@ -172,7 +247,7 @@ final class PopoverPanelController {
 
     init<Content: View>(@ViewBuilder content: () -> Content) {
         panel = PopoverPanel()
-        hostingView = NSHostingView(
+        hostingController = PopoverHostingController(
             rootView: PopoverChromeView(
                 model: model,
                 cornerRadius: PopoverChromeMetrics.cornerRadius,
@@ -182,25 +257,32 @@ final class PopoverPanelController {
                 content: AnyView(content())
             )
         )
-        panel.contentView = hostingView
+        hostingController.sizingOptions = .preferredContentSize
+        panel.contentViewController = hostingController
+        hostingController.onPreferredSizeChange = { [weak self] size in
+            self?.resizePanel(preferredSize: size)
+        }
     }
 
     func applyAppearance(_ appearance: NSAppearance?) {
         panel.appearance = appearance
-        hostingView.appearance = appearance
+        hostingController.view.appearance = appearance
     }
 
     func show(relativeTo button: NSStatusBarButton, appearance: NSAppearance?) {
         applyAppearance(appearance)
 
-        hostingView.layoutSubtreeIfNeeded()
-        let ideal = hostingView.fittingSize
+        hostingController.view.layoutSubtreeIfNeeded()
+        var ideal = hostingController.preferredContentSize
+        if ideal.width <= 0 || ideal.height <= 0 {
+            ideal = hostingController.view.fittingSize
+        }
         let bodyWidth = Design.popoverWidth
+        let chromeHeight = PopoverChromeMetrics.arrowHeight + PopoverChromeMetrics.shadowPadding * 2
+        let idealContentHeight = max(0, ideal.height - chromeHeight)
         let size = NSSize(
             width: max(ideal.width, bodyWidth + PopoverChromeMetrics.shadowPadding * 2),
-            height: max(
-                ideal.height,
-                PopoverChromeMetrics.arrowHeight + PopoverChromeMetrics.shadowPadding * 2)
+            height: PopoverChromeMetrics.panelHeight(contentHeight: idealContentHeight)
         )
 
         guard let buttonWindow = button.window else { return }
@@ -234,6 +316,17 @@ final class PopoverPanelController {
         if panel.isVisible {
             panel.orderOut(nil)
         }
+    }
+
+    /// Follows SwiftUI content height changes (date switching, event list, update banner) while
+    /// keeping the panel anchored under the menu bar item.
+    private func resizePanel(preferredSize: CGSize) {
+        let chromeHeight = PopoverChromeMetrics.arrowHeight + PopoverChromeMetrics.shadowPadding * 2
+        let contentHeight = max(0, preferredSize.height - chromeHeight)
+        guard panel.isVisible, contentHeight > 0 else { return }
+        let newFrame = PopoverChromeMetrics.resizedFrame(current: panel.frame, contentHeight: contentHeight)
+        guard abs(panel.frame.height - newFrame.height) > 0.5 else { return }
+        panel.setFrame(newFrame, display: true)
     }
 
     private func installEscapeMonitor() {

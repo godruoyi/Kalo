@@ -106,10 +106,11 @@ enum UpdatePolicy {
     }
 
     static func isTrustedDownloadURL(_ url: URL, allowCustomOverride: Bool = false) -> Bool {
+        let scheme = url.scheme?.lowercased()
         if allowCustomOverride {
-            return url.scheme == "https" || url.scheme == "http" || url.isFileURL
+            return scheme == "https" || scheme == "http" || url.isFileURL
         }
-        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
+        guard scheme == "https", let host = url.host?.lowercased() else {
             return false
         }
         return host == "github.com"

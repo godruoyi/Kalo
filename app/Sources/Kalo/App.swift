@@ -332,13 +332,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func togglePopover() {
-        if popover.isShown {
+        let action = PopoverTogglePolicy.action(
+            isShown: popover.isShown,
+            secondsSinceClose: ProcessInfo.processInfo.systemUptime - popoverLastClosedAt
+        )
+        switch action {
+        case .close:
             closePopover()
-        } else if ProcessInfo.processInfo.systemUptime - popoverLastClosedAt < 0.25 {
-            // The panel already auto-closed earlier in this same status item click
-            // (e.g. the app resigned active on mouseDown); keep it closed instead of reopening.
-            return
-        } else {
+        case .ignore:
+            break
+        case .open:
             openPopover()
         }
     }

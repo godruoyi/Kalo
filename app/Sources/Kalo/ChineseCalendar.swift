@@ -74,7 +74,8 @@ enum ChineseCalendar {
         return lunarDate(year: y, month: m, day: d)
     }
 
-    private static func lunarDate(fromOffset offset: Int) -> LunarDate? {
+    /// Walks the embedded tables by day offset from 1900-01-31. Internal so tests can scan every day.
+    static func lunarDate(fromOffset offset: Int) -> LunarDate? {
         var remaining = offset
         var lunarYear = minYear
         while lunarYear <= maxYear {
