@@ -71,14 +71,14 @@ struct PopoverView: View {
         let isNow = event.startDate <= now && event.endDate > now
         return HStack(spacing: 8) {
             Circle()
-                .fill(isNow ? Color.green : Color(nsColor: event.calendarColor))
+                .fill(isNow ? Design.liveTextGreen : Color(nsColor: event.calendarColor))
                 .frame(width: 7, height: 7)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 HStack(spacing: 5) {
                     Text(isNow ? L.t("Happening Now") : L.t("Up Next"))
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(isNow ? Color.green : Color.accentColor)
+                        .foregroundStyle(isNow ? Design.liveTextGreen : Color.accentColor)
                     Text(relativeTimeLabel(for: event))
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(Design.popoverSecondaryText)
@@ -101,7 +101,7 @@ struct PopoverView: View {
                         .padding(.vertical, 4.5)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isNow ? Color.green : Color.accentColor)
+                                .fill(isNow ? Design.liveActionGreen : Color.accentColor)
                         )
                         .contentShape(Rectangle())
                 }
@@ -111,7 +111,7 @@ struct PopoverView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8.5)
-        .background((isNow ? Color.green : Color.accentColor).opacity(0.08))
+        .background((isNow ? Design.liveActionGreen : Color.accentColor).opacity(0.10))
     }
 
     // MARK: - Calendar Month Grid
@@ -155,7 +155,7 @@ struct PopoverView: View {
                             .font(.system(size: 10.5, weight: .medium))
                             .padding(.horizontal, 6.5)
                             .padding(.vertical, 2.5)
-                            .background(Design.popoverCardFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .background(Design.popoverControlFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                                     .strokeBorder(Design.popoverCardStroke, lineWidth: 1)
@@ -233,7 +233,7 @@ struct PopoverView: View {
                 if settings.showCalendarWeekNumbers {
                     Text(L.t("Week"))
                         .font(.system(size: 8.5, weight: .medium))
-                        .foregroundStyle(Design.popoverTertiaryText)
+                        .foregroundStyle(Design.popoverAuxiliaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .frame(width: 24)
@@ -255,7 +255,7 @@ struct PopoverView: View {
                         if settings.showCalendarWeekNumbers {
                             Text("\(row.weekNumber)")
                                 .font(.system(size: 9.5, weight: .regular, design: .monospaced))
-                                .foregroundStyle(Design.popoverTertiaryText)
+                                .foregroundStyle(Design.popoverAuxiliaryText)
                                 .frame(width: 24)
                         }
 
@@ -342,7 +342,7 @@ struct PopoverView: View {
         case .festival, .holiday: return Design.festivalRed
         case .workday: return Design.workdayOrange
         case .solarTerm: return Design.solarTermGreen
-        case .lunar: return Design.lunarSecondary
+        case .lunar: return Design.popoverAuxiliaryText
         }
     }
 
@@ -418,7 +418,7 @@ struct PopoverView: View {
                         .foregroundStyle(Design.popoverSecondaryText)
                     Text(L.t("Enjoy your free day"))
                         .font(.system(size: 10.5))
-                        .foregroundStyle(Design.popoverTertiaryText)
+                        .foregroundStyle(Design.popoverAuxiliaryText)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
@@ -591,18 +591,19 @@ struct PopoverView: View {
                 RoundedRectangle(cornerRadius: 1.5)
                     .fill(Color(nsColor: event.calendarColor))
                     .frame(width: 3, height: 28)
+                    .opacity(isPast ? 0.55 : 1)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(event.title)
                         .font(.system(size: 12, weight: .medium))
                         .strikethrough(event.isDeclined, color: .secondary)
-                        .foregroundStyle(isPast ? .secondary : .primary)
+                        .foregroundStyle(isPast ? Design.popoverSecondaryText : Color.primary)
                         .lineLimit(isExpanded ? 3 : 1)
 
                     HStack(spacing: 5) {
                         Text(timeRangeText(for: event))
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(Design.popoverSecondaryText)
+                            .foregroundStyle(isPast ? Design.popoverAuxiliaryText : Design.popoverSecondaryText)
 
                         if isNow {
                             Text(L.t("Now"))
@@ -610,7 +611,7 @@ struct PopoverView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 4.5)
                                 .padding(.vertical, 0.5)
-                                .background(Color.green, in: Capsule())
+                                .background(Design.liveActionGreen, in: Capsule())
                         } else if !event.isAllDay && !isPast && calendar.isDateInToday(event.startDate) {
                             let rel = relativeTimeLabel(for: event)
                             if !rel.isEmpty {
@@ -633,7 +634,7 @@ struct PopoverView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.mini)
-                    .tint(isNow ? .green : .accentColor)
+                    .tint(isNow ? Design.liveActionGreen : Color.accentColor)
                     .help(link.url.absoluteString)
                 }
             }
@@ -717,7 +718,7 @@ struct PopoverView: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isNow ? Color.green.opacity(0.08) : (isExpanded ? Design.popoverCardHoverFill : Design.popoverCardFill))
+                .fill(isNow ? Design.liveActionGreen.opacity(0.10) : (isExpanded ? Design.popoverCardHoverFill : Design.popoverCardFill))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -762,7 +763,7 @@ struct PopoverView: View {
         return HStack(spacing: 8) {
             Image(systemName: isDaytime ? "sun.max.fill" : "moon.fill")
                 .font(.system(size: 10))
-                .foregroundStyle(isDaytime ? Color.orange.opacity(0.85) : Color.indigo.opacity(0.75))
+                .foregroundStyle(isDaytime ? Design.clockDaySun : Design.clockNightMoon)
                 .frame(width: 14, alignment: .center)
 
             Text(clock.displayName)
@@ -774,7 +775,7 @@ struct PopoverView: View {
 
             Text(worldClockMetaLabel(for: tz))
                 .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(Design.popoverTertiaryText)
+                .foregroundStyle(Design.popoverAuxiliaryText)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
 

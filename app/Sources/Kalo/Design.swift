@@ -44,69 +44,92 @@ enum Design {
         }
     )
 
-    static let hairline = Color.primary.opacity(0.09)
+    static let hairline = Color(
+        nsColor: NSColor(name: "kaloHairline") { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor.white.withAlphaComponent(0.09)
+                : NSColor.black.withAlphaComponent(0.09)
+        }
+    )
 
     /// Near-opaque adaptive popover background so text stays readable over any wallpaper/window.
     static let popoverBackground = Color(
         nsColor: NSColor(name: "kaloPopoverBackground") { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: 0.94)
-                : NSColor(srgbRed: 0xF7 / 255, green: 0xF7 / 255, blue: 0xF9 / 255, alpha: 0.95)
+                ? NSColor(srgbRed: 0x1C / 255, green: 0x1C / 255, blue: 0x1E / 255, alpha: 0.95)
+                : NSColor(srgbRed: 0xF8 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 0.96)
         }
     )
 
     static let popoverCardFill = Color(
         nsColor: NSColor(name: "kaloPopoverCardFill") { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor.white.withAlphaComponent(0.10)
-                : NSColor.black.withAlphaComponent(0.06)
+                ? NSColor.white.withAlphaComponent(0.07)
+                : NSColor.black.withAlphaComponent(0.035)
         }
     )
 
     static let popoverCardHoverFill = Color(
         nsColor: NSColor(name: "kaloPopoverCardHoverFill") { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor.white.withAlphaComponent(0.14)
-                : NSColor.black.withAlphaComponent(0.09)
+                ? NSColor.white.withAlphaComponent(0.11)
+                : NSColor.black.withAlphaComponent(0.065)
         }
     )
 
     static let popoverCardStroke = Color(
         nsColor: NSColor(name: "kaloPopoverCardStroke") { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor.white.withAlphaComponent(0.10)
-                : NSColor.black.withAlphaComponent(0.06)
+                ? NSColor.white.withAlphaComponent(0.09)
+                : NSColor.black.withAlphaComponent(0.065)
+        }
+    )
+
+    /// Neutral control surface (e.g. Today button) used on top of cards.
+    static let popoverControlFill = Color(
+        nsColor: NSColor(name: "kaloPopoverControlFill") { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor.white.withAlphaComponent(0.12)
+                : NSColor.white.withAlphaComponent(0.96)
         }
     )
 
     static let popoverHairline = Color(
         nsColor: NSColor(name: "kaloPopoverHairline") { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor.white.withAlphaComponent(0.12)
-                : NSColor.black.withAlphaComponent(0.09)
+                ? NSColor.white.withAlphaComponent(0.10)
+                : NSColor.black.withAlphaComponent(0.08)
         }
     )
 
     static let popoverSecondaryText = Color(
         nsColor: NSColor(name: "kaloPopoverSecondaryText") { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 0xEB / 255, green: 0xEB / 255, blue: 0xF5 / 255, alpha: 0.65)
-                : NSColor(srgbRed: 0x3C / 255, green: 0x3C / 255, blue: 0x43 / 255, alpha: 0.65)
+                ? NSColor(srgbRed: 0xEB / 255, green: 0xEB / 255, blue: 0xF5 / 255, alpha: 0.68)
+                : NSColor(srgbRed: 0x3C / 255, green: 0x3C / 255, blue: 0x43 / 255, alpha: 0.80)
         }
     )
+
+    /// Auxiliary text: lunar labels, world-clock offsets, and past-event times.
+    static let popoverAuxiliaryText = dynamic("kaloPopoverAuxiliaryText", light: 0x707077, dark: 0x8A8A93)
 
     static let popoverTertiaryText = Color(
         nsColor: NSColor(name: "kaloPopoverTertiaryText") { appearance in
             appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor(srgbRed: 0xEB / 255, green: 0xEB / 255, blue: 0xF5 / 255, alpha: 0.40)
-                : NSColor(srgbRed: 0x3C / 255, green: 0x3C / 255, blue: 0x43 / 255, alpha: 0.40)
+                ? NSColor(srgbRed: 0xEB / 255, green: 0xEB / 255, blue: 0xF5 / 255, alpha: 0.35)
+                : NSColor(srgbRed: 0x3C / 255, green: 0x3C / 255, blue: 0x43 / 255, alpha: 0.52)
         }
     )
 
-    static let festivalRed = dynamic("kaloFestivalRed", light: 0xC62828, dark: 0xFF6B6B)
-    static let workdayOrange = dynamic("kaloWorkdayOrange", light: 0xB45309, dark: 0xFFB74D)
-    static let solarTermGreen = dynamic("kaloSolarTermGreen", light: 0x2E7D32, dark: 0x5ED37A)
-    static let lunarSecondary = dynamic("kaloLunarSecondary", light: 0x6B6B70, dark: 0xA0A0A8)
+    static let festivalRed = dynamic("kaloFestivalRed", light: 0xBE2222, dark: 0xF57B7B)
+    static let workdayOrange = dynamic("kaloWorkdayOrange", light: 0xA84B08, dark: 0xE59A42)
+    static let solarTermGreen = dynamic("kaloSolarTermGreen", light: 0x1F7A4C, dark: 0x47B881)
+    /// Solid green background that carries white text (Now capsule, green Join buttons).
+    static let liveActionGreen = dynamic("kaloLiveActionGreen", light: 0x15803D, dark: 0x1A8742)
+    /// Green text/indicator drawn directly on the popover background.
+    static let liveTextGreen = dynamic("kaloLiveTextGreen", light: 0x15803D, dark: 0x4ADE80)
+    static let clockDaySun = dynamic("kaloClockDaySun", light: 0xD27005, dark: 0xF5A623)
+    static let clockNightMoon = dynamic("kaloClockNightMoon", light: 0x5856D6, dark: 0x8E8CF8)
 
     private static func dynamic(_ name: String, light: UInt32, dark: UInt32) -> Color {
         func ns(_ hex: UInt32) -> NSColor {

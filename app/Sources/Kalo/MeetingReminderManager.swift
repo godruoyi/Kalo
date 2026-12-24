@@ -321,7 +321,7 @@ struct MeetingAlertCardView: View {
                     .frame(width: 8, height: 8)
                 Text(countdownText)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(isStartingOrLive ? Color.green : Color.accentColor)
+                    .foregroundStyle(isStartingOrLive ? Design.liveTextGreen : Color.accentColor)
 
                 Text("·")
                     .foregroundStyle(.tertiary)
@@ -378,7 +378,7 @@ struct MeetingAlertCardView: View {
                             .padding(.vertical, 6)
                             .background(
                                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(isStartingOrLive ? Color.green : Color.accentColor)
+                                    .fill(isStartingOrLive ? Design.liveActionGreen : Color.accentColor)
                             )
                             .contentShape(Rectangle())
                     }
