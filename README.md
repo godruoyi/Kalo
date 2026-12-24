@@ -17,6 +17,9 @@ Check your month, see today's schedule, track world clocks, and jump straight in
 ### Calendar & World Clocks in One Click
 Open a compact 6-row month view with optional week numbers, color-coded event dots synced directly from your macOS calendars (iCloud, Google, Exchange), today's agenda with one-click **Join** buttons, and live world clocks at the bottom.
 
+### Lunar Calendar & Mainland China Holidays
+The month grid overlays Chinese lunar dates, traditional festivals, the 24 solar terms, and mainland China statutory holidays — including adjusted workdays. Holiday data syncs automatically, so there is nothing to configure or update manually, and each layer can be toggled independently in Settings.
+
 ### Never Miss a Call
 Before a meeting starts, Kalo gently surfaces a floating card in the corner of your screen with a live countdown, one-click **Join**, and a **Snooze 1m** button.
 
@@ -50,4 +53,4 @@ Filter calendars by account, fine-tune meeting reminders, and switch between **E
 
 ---
 
-Kalo runs 100% locally on macOS EventKit — no accounts, no tracking. Want to build from source or contribute? See [AGENTS.md](AGENTS.md) and [docs/roadmap.md](docs/roadmap.md). Inspired by [Dato](https://sindresorhus.com/dato).
+Kalo reads your calendars locally through macOS EventKit — no accounts, no tracking. Mainland China holiday data is fetched from a public feed and cached locally. Want to build from source or contribute? See [AGENTS.md](AGENTS.md) and [docs/roadmap.md](docs/roadmap.md). Inspired by [Dato](https://sindresorhus.com/dato).
