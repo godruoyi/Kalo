@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Shared design tokens and settings UI primitives (adaptive Light/Dark, aligned with native macOS glass and grouped cards).
 enum Design {
-    static let popoverWidth: CGFloat = 296
+    static let popoverWidth: CGFloat = 320
 
     // Settings window geometry
     static let settingsWidth: CGFloat = 760

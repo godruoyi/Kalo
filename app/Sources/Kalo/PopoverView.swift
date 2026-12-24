@@ -6,6 +6,7 @@ struct PopoverView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var store: CalendarStore
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var holidayStore = HolidayStore.shared
     let onOpenSettings: () -> Void
     let onClosePopover: () -> Void
     let onQuit: () -> Void
@@ -19,6 +20,9 @@ struct PopoverView: View {
 
     private var calendar: Calendar { settings.effectiveCalendar }
     private var locale: Locale { settings.effectiveLocale }
+    private var annotationOptions: CalendarAnnotationOptions {
+        settings.annotationOptions(holidaysByDate: holidayStore.holidaysByDate)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,6 +57,10 @@ struct PopoverView: View {
         }
         .onAppear {
             now = Date()
+            holidayStore.ensureYears(containing: store.displayedMonth, calendar: calendar)
+        }
+        .onChange(of: store.displayedMonth) { _, newValue in
+            holidayStore.ensureYears(containing: newValue, calendar: calendar)
         }
     }
 
@@ -108,7 +116,12 @@ struct PopoverView: View {
     // MARK: - Calendar Month Grid
 
     private var calendarSection: some View {
-        let rows = CalendarGridBuilder.buildMonth(for: store.displayedMonth, calendar: calendar, today: now)
+        let rows = CalendarGridBuilder.buildMonth(
+            for: store.displayedMonth,
+            calendar: calendar,
+            today: now,
+            annotations: annotationOptions
+        )
         let weekdays = CalendarGridBuilder.weekdaySymbols(calendar: calendar)
 
         return VStack(spacing: 7) {
@@ -232,6 +245,7 @@ struct PopoverView: View {
             // 6 Week Rows
             VStack(spacing: 2) {
                 ForEach(rows) { row in
+                    let rowHasLabels = row.days.contains { $0.label != nil }
                     HStack(spacing: 1) {
                         if settings.showCalendarWeekNumbers {
                             Text("\(row.weekNumber)")
@@ -241,7 +255,7 @@ struct PopoverView: View {
                         }
 
                         ForEach(row.days) { cell in
-                            dayCellView(cell)
+                            dayCellView(cell, reserveLabelSpace: rowHasLabels)
                         }
                     }
                 }
@@ -249,19 +263,19 @@ struct PopoverView: View {
         }
     }
 
-    private func dayCellView(_ cell: CalendarDayCell) -> some View {
+    private func dayCellView(_ cell: CalendarDayCell, reserveLabelSpace: Bool) -> some View {
         let isSelected = calendar.isDate(cell.date, inSameDayAs: store.selectedDate)
         let dots = store.dotColors(on: cell.date)
 
         return Button {
             store.selectDate(cell.date)
         } label: {
-            VStack(spacing: 1.5) {
+            VStack(spacing: 0.5) {
                 Text("\(cell.dayNumber)")
                     .font(.system(size: 11.5, weight: cell.isToday || isSelected ? .semibold : .regular))
                     .monospacedDigit()
                     .foregroundStyle(dayForeground(cell: cell, isSelected: isSelected))
-                    .frame(width: 24, height: 20)
+                    .frame(width: 24, height: 18)
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
@@ -271,6 +285,23 @@ struct PopoverView: View {
                                 .strokeBorder(Color.accentColor, lineWidth: 1.25)
                         }
                     }
+
+                if reserveLabelSpace {
+                    if let label = cell.label {
+                        Text(label.text)
+                            .font(.system(size: 8.5, weight: label.kind == .festival || label.kind == .holiday ? .semibold : .regular))
+                            .foregroundStyle(dayLabelColor(label.kind))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 10)
+                            .opacity(cell.isInCurrentMonth ? 1 : 0.42)
+                    } else {
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 10)
+                    }
+                }
 
                 HStack(spacing: 2) {
                     if dots.isEmpty {
@@ -299,6 +330,15 @@ struct PopoverView: View {
         if !cell.isInCurrentMonth { return Color.secondary.opacity(0.42) }
         if cell.isWeekend { return .secondary }
         return .primary
+    }
+
+    private func dayLabelColor(_ kind: CalendarDayLabel.Kind) -> Color {
+        switch kind {
+        case .festival, .holiday: return .red.opacity(0.9)
+        case .workday: return .orange
+        case .solarTerm: return .green.opacity(0.9)
+        case .lunar: return .secondary
+        }
     }
 
     // MARK: - Selected Day Events + Native Group Switch Dropdown
@@ -826,15 +866,20 @@ struct PopoverView: View {
 
     private func selectedDateHeading(for date: Date) -> String {
         let formatted = PopoverFormatCache.dayHeading(for: date, locale: locale, calendar: calendar)
-
+        let base: String
         if calendar.isDateInToday(date) {
-            return "\(L.t("Today")) · \(formatted)"
+            base = "\(L.t("Today")) · \(formatted)"
         } else if calendar.isDateInTomorrow(date) {
-            return "\(L.t("Tomorrow")) · \(formatted)"
+            base = "\(L.t("Tomorrow")) · \(formatted)"
         } else if calendar.isDateInYesterday(date) {
-            return "\(L.t("Yesterday")) · \(formatted)"
+            base = "\(L.t("Yesterday")) · \(formatted)"
+        } else {
+            base = formatted
         }
-        return formatted
+        if let summary = CalendarAnnotations.summary(for: date, calendar: calendar, options: annotationOptions) {
+            return "\(base) · \(summary)"
+        }
+        return base
     }
 
     private func timeRangeText(for event: CalendarEventItem) -> String {

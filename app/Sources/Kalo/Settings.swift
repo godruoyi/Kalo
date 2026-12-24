@@ -113,10 +113,14 @@ final class Settings: ObservableObject {
     @Published var customFormat: String { didSet { save(customFormat, "customFormat") } }
     @Published var showNextEventInMenuBar: Bool { didSet { save(showNextEventInMenuBar, "showNextEventInMenuBar") } }
     @Published var nextEventMaxLength: Int { didSet { save(nextEventMaxLength, "nextEventMaxLength") } }
+    @Published var showLunarInMenuBar: Bool { didSet { save(showLunarInMenuBar, "showLunarInMenuBar") } }
 
     // MARK: - Calendar Display
     @Published var firstDayOfWeek: FirstDayOfWeekOption { didSet { save(firstDayOfWeek.rawValue, "firstDayOfWeek") } }
     @Published var showCalendarWeekNumbers: Bool { didSet { save(showCalendarWeekNumbers, "showCalendarWeekNumbers") } }
+    @Published var showLunarCalendar: Bool { didSet { save(showLunarCalendar, "showLunarCalendar") } }
+    @Published var showSolarTerms: Bool { didSet { save(showSolarTerms, "showSolarTerms") } }
+    @Published var showStatutoryHolidays: Bool { didSet { save(showStatutoryHolidays, "showStatutoryHolidays") } }
     @Published var showAllDayEvents: Bool { didSet { save(showAllDayEvents, "showAllDayEvents") } }
     @Published var showDeclinedEvents: Bool { didSet { save(showDeclinedEvents, "showDeclinedEvents") } }
     @Published var disabledCalendarIDs: Set<String> {
@@ -188,9 +192,13 @@ final class Settings: ObservableObject {
         self.customFormat = defaults.string(forKey: "customFormat") ?? ""
         self.showNextEventInMenuBar = defaults.object(forKey: "showNextEventInMenuBar") as? Bool ?? true
         self.nextEventMaxLength = defaults.object(forKey: "nextEventMaxLength") as? Int ?? 20
+        self.showLunarInMenuBar = defaults.object(forKey: "showLunarInMenuBar") as? Bool ?? false
 
         self.firstDayOfWeek = FirstDayOfWeekOption(rawValue: defaults.integer(forKey: "firstDayOfWeek")) ?? .monday
-        self.showCalendarWeekNumbers = defaults.object(forKey: "showCalendarWeekNumbers") as? Bool ?? true
+        self.showCalendarWeekNumbers = defaults.object(forKey: "showCalendarWeekNumbers") as? Bool ?? false
+        self.showLunarCalendar = defaults.object(forKey: "showLunarCalendar") as? Bool ?? true
+        self.showSolarTerms = defaults.object(forKey: "showSolarTerms") as? Bool ?? true
+        self.showStatutoryHolidays = defaults.object(forKey: "showStatutoryHolidays") as? Bool ?? true
         self.showAllDayEvents = defaults.object(forKey: "showAllDayEvents") as? Bool ?? true
         self.showDeclinedEvents = defaults.object(forKey: "showDeclinedEvents") as? Bool ?? false
         self.disabledCalendarIDs = Set(defaults.stringArray(forKey: "disabledCalendarIDs") ?? [])
@@ -235,7 +243,8 @@ final class Settings: ObservableObject {
             useMonospacedDigits: useMonospacedDigits,
             customFormat: customFormat,
             showNextEvent: showNextEventInMenuBar,
-            nextEventMaxLength: nextEventMaxLength
+            nextEventMaxLength: nextEventMaxLength,
+            showLunarDate: showLunarInMenuBar
         )
     }
 
@@ -255,6 +264,15 @@ final class Settings: ObservableObject {
             cal.firstWeekday = 2
         }
         return cal
+    }
+
+    func annotationOptions(holidaysByDate: [String: HolidayDay]) -> CalendarAnnotationOptions {
+        CalendarAnnotationOptions(
+            showLunarCalendar: showLunarCalendar,
+            showSolarTerms: showSolarTerms,
+            showStatutoryHolidays: showStatutoryHolidays,
+            holidaysByDate: holidaysByDate
+        )
     }
 
     func applyPreset(_ preset: MenuBarPreset) {

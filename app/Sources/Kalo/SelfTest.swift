@@ -12,6 +12,9 @@ enum SelfTest {
         testMenuBarFormatter()
         testMeetingLinkParser()
         testCalendarGridBuilder()
+        testChineseCalendar()
+        testCalendarAnnotations()
+        testHolidayData()
         testMeetingReminderPolicy()
         testUpdater()
 
@@ -118,7 +121,27 @@ enum SelfTest {
             "Custom format overrides toggles"
         )
 
-        // 5. Next event snippet with truncation
+        // 4b. Lunar annotation appended in default and custom formats
+            var withLunar = timeOnly
+            withLunar.showLunarDate = true
+            expectEqual(
+                MenuBarFormatter.formatTitle(
+                    date: date, config: withLunar, locale: enLocale, calendar: cal,
+                    annotation: "冬月初三"),
+                "14:05 冬月初三",
+                "Lunar annotation appended to default menu bar title"
+            )
+            var customLunar = custom
+            customLunar.showLunarDate = true
+            expectEqual(
+                MenuBarFormatter.formatTitle(
+                    date: date, config: customLunar, locale: enLocale, calendar: cal,
+                    annotation: "冬月初三"),
+                "2026/12/22 14:05  ·  冬月初三",
+                "Lunar annotation appended to custom menu bar title"
+            )
+
+            // 5. Next event snippet with truncation
         var withNext = timeOnly
         withNext.showNextEvent = true
         withNext.nextEventMaxLength = 12
@@ -230,7 +253,327 @@ enum SelfTest {
         }
     }
 
-    private static func testMeetingReminderPolicy() {
+    private static func testChineseCalendar() {
+            // Lunar dates
+            if let lunar = ChineseCalendar.lunarDate(year: 2025, month: 1, day: 29) {
+                expectEqual(lunar.month, 1, "2025-01-29 lunar month")
+                expectEqual(lunar.day, 1, "2025-01-29 lunar day")
+                expect(!lunar.isLeapMonth, "2025-01-29 is not a leap month")
+                expectEqual(lunar.ganZhi, "乙巳", "2025-01-29 gan-zhi")
+                expectEqual(lunar.zodiac, "蛇", "2025-01-29 zodiac")
+                expectEqual(lunar.monthDayName, "正月初一", "2025-01-29 lunar display")
+                expectEqual(ChineseCalendar.festival(for: lunar), "春节", "2025-01-29 festival")
+            } else {
+                expect(false, "Missing lunar date for 2025-01-29")
+            }
+
+            // New Year's Eve with a 29-day 12th month
+            if let lunar = ChineseCalendar.lunarDate(year: 2025, month: 1, day: 28) {
+                expectEqual(lunar.lunarYear, 2024, "2025-01-28 belongs to lunar year 2024")
+                expectEqual(lunar.month, 12, "2025-01-28 lunar month")
+                expectEqual(lunar.day, 29, "2025-01-28 lunar day")
+                expectEqual(lunar.dayName, "廿九", "2025-01-28 day name")
+                expectEqual(
+                    ChineseCalendar.festival(for: lunar), "除夕", "2025-01-28 is New Year's Eve")
+                expectEqual(lunar.ganZhi, "甲辰", "2025-01-28 gan-zhi")
+                expectEqual(lunar.zodiac, "龙", "2025-01-28 zodiac")
+            } else {
+                expect(false, "Missing lunar date for 2025-01-28")
+            }
+
+            // New Year's Eve with a 30-day 12th month
+            if let lunar = ChineseCalendar.lunarDate(year: 2024, month: 2, day: 9) {
+                expectEqual(lunar.month, 12, "2024-02-09 lunar month")
+                expectEqual(lunar.day, 30, "2024-02-09 lunar day")
+                expectEqual(
+                    ChineseCalendar.festival(for: lunar), "除夕", "2024-02-09 is New Year's Eve")
+                expectEqual(lunar.ganZhi, "癸卯", "2024-02-09 gan-zhi")
+                expectEqual(lunar.zodiac, "兔", "2024-02-09 zodiac")
+            } else {
+                expect(false, "Missing lunar date for 2024-02-09")
+            }
+
+            // Leap months
+            if let lunar = ChineseCalendar.lunarDate(year: 2023, month: 3, day: 22) {
+                expectEqual(lunar.month, 2, "2023-03-22 leap month index")
+                expectEqual(lunar.day, 1, "2023-03-22 leap day")
+                expect(lunar.isLeapMonth, "2023-03-22 is leap month")
+                expectEqual(lunar.monthName, "闰二月", "2023-03-22 month name")
+                expect(ChineseCalendar.festival(for: lunar) == nil, "Leap month is not a festival")
+            } else {
+                expect(false, "Missing lunar date for 2023-03-22")
+            }
+            if let lunar = ChineseCalendar.lunarDate(year: 2025, month: 7, day: 25) {
+                expect(
+                    lunar.isLeapMonth && lunar.month == 6 && lunar.day == 1, "2025-07-25 is 闰六月初一")
+            } else {
+                expect(false, "Missing lunar date for 2025-07-25")
+            }
+            if let lunar = ChineseCalendar.lunarDate(year: 2023, month: 3, day: 23) {
+                expectEqual(lunar.month, 2, "2023-03-23 leap month index")
+                expectEqual(lunar.day, 2, "2023-03-23 leap day")
+                expect(lunar.isLeapMonth, "2023-03-23 is leap month")
+                expect(ChineseCalendar.festival(for: lunar) == nil, "闰二月初二 is not 龙抬头")
+            } else {
+                expect(false, "Missing lunar date for 2023-03-23")
+            }
+
+            // The 2033 leap-month edge case and the ICU 2057-09-28 day-0 bug
+            if let lunar = ChineseCalendar.lunarDate(year: 2033, month: 12, day: 22) {
+                expect(
+                    lunar.isLeapMonth && lunar.month == 11 && lunar.day == 1, "2033-12-22 is 闰十一月初一"
+                )
+            } else {
+                expect(false, "Missing lunar date for 2033-12-22")
+            }
+            if let lunar = ChineseCalendar.lunarDate(year: 2057, month: 9, day: 28) {
+                expectEqual(lunar.month, 8, "2057-09-28 lunar month")
+                expectEqual(lunar.day, 30, "2057-09-28 lunar day")
+            } else {
+                expect(false, "Missing lunar date for 2057-09-28")
+            }
+
+            // Range boundaries
+            if let lunar = ChineseCalendar.lunarDate(year: 1900, month: 1, day: 31) {
+                expect(
+                    lunar.month == 1 && lunar.day == 1 && !lunar.isLeapMonth, "1900-01-31 is 正月初一")
+            } else {
+                expect(false, "Missing lunar date for 1900-01-31")
+            }
+            if let lunar = ChineseCalendar.lunarDate(year: 2100, month: 12, day: 31) {
+                expect(lunar.month == 12 && lunar.day == 1, "2100-12-31 is 腊月初一")
+            } else {
+                expect(false, "Missing lunar date for 2100-12-31")
+            }
+            expect(
+                ChineseCalendar.lunarDate(year: 1899, month: 12, day: 31) == nil,
+                "Lunar dates before 1900 are unsupported")
+            expect(
+                ChineseCalendar.lunarDate(year: 2101, month: 1, day: 1) == nil,
+                "Lunar dates after 2100 are unsupported")
+
+            // Traditional festivals
+            let festivalCases: [(Int, Int, Int, String)] = [
+                    (2025, 2, 12, "元宵节"),
+                (2025, 3, 1, "龙抬头"),
+                (2025, 5, 31, "端午节"),
+                (2025, 8, 29, "七夕节"),
+                (2025, 9, 6, "中元节"),
+                (2025, 10, 6, "中秋节"),
+                (2025, 10, 29, "重阳节"),
+                (2026, 1, 26, "腊八节"),
+            ]
+            for (y, m, d, expected) in festivalCases {
+                if let lunar = ChineseCalendar.lunarDate(year: y, month: m, day: d) {
+                    expectEqual(
+                        ChineseCalendar.festival(for: lunar), expected, "\(y)-\(m)-\(d) festival")
+                } else {
+                    expect(false, "Missing lunar date for \(y)-\(m)-\(d)")
+                }
+            }
+
+            // Solar terms
+            let termCases: [(Int, Int, Int, String)] = [
+                (2025, 2, 3, "立春"),
+                (2025, 4, 4, "清明"),
+                (2025, 12, 21, "冬至"),
+                (2024, 2, 4, "立春"),
+                (2026, 12, 22, "冬至"),
+                (1900, 1, 6, "小寒"),
+                (2100, 12, 22, "冬至"),
+            ]
+            for (y, m, d, expected) in termCases {
+                expectEqual(
+                    ChineseCalendar.solarTerm(year: y, month: m, day: d), expected,
+                    "\(y)-\(m)-\(d) solar term")
+            }
+            expect(
+                ChineseCalendar.solarTerm(year: 2025, month: 2, day: 4) == nil,
+                "2025-02-04 is not a solar term")
+        }
+
+        private static func testCalendarAnnotations() {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(secondsFromGMT: 0)!
+
+            let holidays: [String: HolidayDay] = [
+                "2025-01-01": HolidayDay(name: "元旦", date: "2025-01-01", isOffDay: true),
+                "2025-01-26": HolidayDay(name: "春节", date: "2025-01-26", isOffDay: false),
+                "2025-01-28": HolidayDay(name: "春节", date: "2025-01-28", isOffDay: true),
+                "2025-04-04": HolidayDay(name: "清明节", date: "2025-04-04", isOffDay: true),
+            ]
+            let options = CalendarAnnotationOptions(
+                showLunarCalendar: true,
+                showSolarTerms: true,
+                showStatutoryHolidays: true,
+                holidaysByDate: holidays
+            )
+
+            func label(_ y: Int, _ m: Int, _ d: Int) -> CalendarDayLabel? {
+                CalendarAnnotations.label(
+                    for: fixedDate(year: y, month: m, day: d, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: options
+                )
+            }
+
+            expectEqual(
+                label(2025, 1, 28), CalendarDayLabel(text: "除夕", kind: .festival),
+                "Festival label for 除夕")
+            expectEqual(
+                label(2025, 1, 29), CalendarDayLabel(text: "春节", kind: .festival),
+                "Festival label for 春节")
+            expectEqual(
+                label(2025, 1, 1), CalendarDayLabel(text: "元旦", kind: .holiday),
+                "Holiday label for 元旦")
+            expectEqual(
+                label(2025, 1, 26), CalendarDayLabel(text: "班", kind: .workday),
+                "Workday label for 调休")
+            expectEqual(
+                label(2025, 4, 4), CalendarDayLabel(text: "清明", kind: .solarTerm),
+                "Solar term beats holiday name")
+            expectEqual(
+                label(2025, 2, 3), CalendarDayLabel(text: "立春", kind: .solarTerm),
+                "Solar term label for 立春")
+            expectEqual(
+                label(2025, 3, 1), CalendarDayLabel(text: "龙抬头", kind: .festival),
+                "Festival label for 龙抬头")
+            expectEqual(
+                label(2025, 2, 5), CalendarDayLabel(text: "初八", kind: .lunar), "Lunar day label")
+
+            expect(
+                CalendarAnnotations.label(
+                    for: fixedDate(year: 2025, month: 1, day: 28, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: .none
+                ) == nil,
+                "Disabled annotations produce no label"
+            )
+
+            let holidaysOnly = CalendarAnnotationOptions(
+                showLunarCalendar: false,
+                showSolarTerms: false,
+                showStatutoryHolidays: true,
+                holidaysByDate: holidays
+            )
+            expectEqual(
+                CalendarAnnotations.label(
+                    for: fixedDate(year: 2025, month: 1, day: 28, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: holidaysOnly
+                ),
+                CalendarDayLabel(text: "春节", kind: .holiday),
+                "Holiday fallback when lunar is disabled"
+            )
+            expectEqual(
+                CalendarAnnotations.label(
+                    for: fixedDate(year: 2025, month: 1, day: 26, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: holidaysOnly
+                ),
+                CalendarDayLabel(text: "班", kind: .workday),
+                "Workday label with lunar disabled"
+            )
+
+            // Summary used in heading / menu bar
+            expectEqual(
+                CalendarAnnotations.summary(
+                    for: fixedDate(year: 2025, month: 1, day: 28, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: options
+                ),
+                "除夕",
+                "Summary for 除夕"
+            )
+            expectEqual(
+                CalendarAnnotations.summary(
+                    for: fixedDate(year: 2025, month: 1, day: 26, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: options
+                ),
+                "调休上班",
+                "Summary for adjusted workday"
+            )
+            expectEqual(
+                CalendarAnnotations.summary(
+                    for: fixedDate(year: 2025, month: 1, day: 1, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: options
+                ),
+                "元旦",
+                "Summary for 元旦"
+            )
+            expectEqual(
+                CalendarAnnotations.summary(
+                    for: fixedDate(year: 2025, month: 2, day: 5, hour: 12, minute: 0, second: 0),
+                    calendar: cal,
+                    options: options
+                ),
+                "正月初八",
+                "Summary for normal lunar day"
+            )
+
+            // Grid builder populates annotations
+            let dec2026 = fixedDate(year: 2026, month: 12, day: 22, hour: 12, minute: 0, second: 0)
+            let rows = CalendarGridBuilder.buildMonth(
+                for: dec2026, calendar: cal, today: dec2026, annotations: options)
+            let cells = rows.flatMap(\.days)
+            if let cell = cells.first(where: {
+                cal.component(.day, from: $0.date) == 22
+                    && cal.isDate($0.date, equalTo: dec2026, toGranularity: .month)
+            }) {
+                expectEqual(
+                    cell.label, CalendarDayLabel(text: "冬至", kind: .solarTerm),
+                    "Grid cell label for 冬至")
+                expectEqual(cell.lunarDate?.month, 11, "Grid cell lunar month for 2026-12-22")
+                expectEqual(cell.lunarDate?.day, 14, "Grid cell lunar day for 2026-12-22")
+            } else {
+                expect(false, "Missing Dec 22 cell")
+            }
+        }
+
+        private static func testHolidayData() {
+            let json = """
+                {
+                  "year": 2025,
+                  "days": [
+                    {"name": "元旦", "date": "2025-01-01", "isOffDay": true},
+                    {"name": "春节", "date": "2025-01-26", "isOffDay": false},
+                    {"name": "春节", "date": "2025-01-28", "isOffDay": true}
+                  ]
+                }
+                """
+            guard let data = json.data(using: .utf8), let parsed = try? HolidayData.parse(data)
+            else {
+                expect(false, "Failed to parse holiday fixture")
+                return
+            }
+            expectEqual(parsed.year, 2025, "Holiday fixture year")
+            expectEqual(parsed.days.count, 3, "Holiday fixture day count")
+            expectEqual(
+                parsed.days[0], HolidayDay(name: "元旦", date: "2025-01-01", isOffDay: true),
+                "Holiday fixture first entry")
+            expectEqual(parsed.days[1].isOffDay, false, "Holiday fixture workday flag")
+
+            var dict: [String: HolidayDay] = [
+                "2024-12-31": HolidayDay(name: "Old", date: "2024-12-31", isOffDay: true),
+                "2025-12-31": HolidayDay(name: "Stale", date: "2025-12-31", isOffDay: true),
+            ]
+            HolidayData.merge(parsed, into: &dict)
+            expect(dict["2024-12-31"] != nil, "Merge preserves other years")
+            expect(dict["2025-12-31"] == nil, "Merge removes stale entries for the same year")
+            expectEqual(dict["2025-01-01"]?.name, "元旦", "Merge inserts new entries")
+            expectEqual(dict["2025-01-26"]?.isOffDay, false, "Merge keeps workday entries")
+
+            expect(
+                HolidayData.sourceURLTemplates.allSatisfy { $0.hasPrefix("https://") },
+                "Holiday sources use HTTPS")
+            expect(
+                HolidayData.sourceURLTemplates.contains { $0.contains("jsdelivr") },
+                "Holiday sources include jsDelivr mirror")
+        }
+
+        private static func testMeetingReminderPolicy() {
         let now = fixedDate(year: 2026, month: 12, day: 22, hour: 14, minute: 0, second: 0)
         let in90s = now.addingTimeInterval(90)
         let in5m = now.addingTimeInterval(300)

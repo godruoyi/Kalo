@@ -45,6 +45,8 @@ struct CalendarDayCell: Identifiable, Equatable {
     let isInCurrentMonth: Bool
     let isToday: Bool
     let isWeekend: Bool
+    let lunarDate: LunarDate?
+    let label: CalendarDayLabel?
 
     var id: TimeInterval { date.timeIntervalSince1970 }
 }
@@ -62,7 +64,8 @@ enum CalendarGridBuilder {
     static func buildMonth(
         for displayedMonth: Date,
         calendar: Calendar,
-        today: Date = Date()
+        today: Date = Date(),
+        annotations: CalendarAnnotationOptions = .none
     ) -> [CalendarWeekRow] {
         guard let monthInterval = calendar.dateInterval(of: .month, for: displayedMonth),
               let firstWeekInterval = calendar.dateInterval(of: .weekOfYear, for: monthInterval.start)
@@ -91,13 +94,20 @@ enum CalendarGridBuilder {
                 let isToday = calendar.isDate(cursor, inSameDayAs: today)
                 let weekday = calendar.component(.weekday, from: cursor)
                 let isWeekend = (weekday == 1 || weekday == 7)
+                let annotation = CalendarAnnotations.annotation(
+                    for: cursor,
+                    calendar: calendar,
+                    options: annotations
+                )
 
                 weekDays.append(CalendarDayCell(
                     date: cursor,
                     dayNumber: dayNumber,
                     isInCurrentMonth: isInCurrentMonth,
                     isToday: isToday,
-                    isWeekend: isWeekend
+                    isWeekend: isWeekend,
+                    lunarDate: annotation.lunar,
+                    label: annotation.label
                 ))
                 cursor = calendar.date(byAdding: .day, value: 1, to: cursor) ?? cursor.addingTimeInterval(86400)
             }
@@ -151,7 +161,7 @@ final class CalendarStore: ObservableObject {
     @Published private(set) var upNextEvent: CalendarEventItem?
 
     @Published var displayedMonth: Date = Date()
-    @Published var selectedDate: Date = Calendar.current.startOfDay(for: Date())
+    @Published var selectedDate: Date = Calendar(identifier: .gregorian).startOfDay(for: Date())
 
     private var currentCalendar: Calendar { Settings.shared.effectiveCalendar }
 

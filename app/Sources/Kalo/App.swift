@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         observeStateChanges()
 
         CalendarStore.shared.reloadAll()
+        HolidayStore.shared.refreshIfNeeded(calendar: Settings.shared.effectiveCalendar)
         MeetingReminderManager.shared.configureNotificationsIfAvailable()
         if Settings.shared.remindersEnabled && Settings.shared.reminderStyle != .floatingCard {
             MeetingReminderManager.shared.requestNotificationPermissionIfNeeded()
@@ -193,6 +194,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             .store(in: &cancellables)
 
+        HolidayStore.shared.$holidaysByDate
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateStatusItem()
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.addObserver(
             forName: .NSCalendarDayChanged,
             object: nil,
@@ -200,6 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         ) { [weak self] _ in
             Task { @MainActor in
                 CalendarStore.shared.jumpToToday()
+                HolidayStore.shared.refreshIfNeeded(calendar: Settings.shared.effectiveCalendar)
                 self?.updateStatusItem()
             }
         }
@@ -252,7 +261,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             config: settings.menuBarConfig,
             locale: settings.effectiveLocale,
             calendar: settings.effectiveCalendar,
-            nextEvent: nextSummary
+            nextEvent: nextSummary,
+            annotation: settings.showLunarInMenuBar
+                ? CalendarAnnotations.summary(
+                    for: now,
+                    calendar: settings.effectiveCalendar,
+                    options: settings.annotationOptions(holidaysByDate: HolidayStore.shared.holidaysByDate)
+                )
+                : nil
         )
 
         let icon = MenuBarFormatter.menuBarIcon(

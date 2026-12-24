@@ -48,7 +48,10 @@ enum ScreenshotGenerator {
         settings.use24HourClock = true
         settings.showSeconds = false
         settings.showNextEventInMenuBar = false
-        settings.showCalendarWeekNumbers = true
+        settings.showCalendarWeekNumbers = false
+        if ProcessInfo.processInfo.environment["KALO_SCREENSHOT_HIDE_LUNAR"] == "1" {
+            settings.showLunarCalendar = false
+        }
         settings.showWorldClocks = true
         settings.useSampleEvents = false
         settings.remindersEnabled = true
@@ -62,13 +65,28 @@ enum ScreenshotGenerator {
             WorldClockItem(timeZoneIdentifier: "America/New_York", customName: "New York"),
         ]
 
-        let now = Date()
+        let now: Date = {
+            if let raw = ProcessInfo.processInfo.environment["KALO_SCREENSHOT_REFERENCE_DATE"] {
+                let f = DateFormatter()
+                f.calendar = Calendar(identifier: .gregorian)
+                f.locale = Locale(identifier: "en_US_POSIX")
+                f.timeZone = .current
+                f.dateFormat = "yyyy-MM-dd"
+                if let date = f.date(from: raw) { return date }
+            }
+            return Date()
+        }()
         let store = CalendarStore.shared
         store.loadScreenshotDemoData(referenceDate: now)
 
+        // Give the holiday feed a brief chance to load so screenshots can show statutory holidays.
+        let referenceYear = Calendar(identifier: .gregorian).component(.year, from: now)
+        HolidayStore.shared.refresh(years: [referenceYear, referenceYear + 1])
+        RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+
         // 1. Menu Bar & Popover (Dark)
         let popoverScene = PopoverScreenshotScene(settings: settings, store: store, now: now, wallpaper: wallpaper)
-        guard render(view: popoverScene, size: CGSize(width: 640, height: 610), to: dir.appendingPathComponent("popover-dark.png")) else {
+        guard render(view: popoverScene, size: CGSize(width: 640, height: 680), to: dir.appendingPathComponent("popover-dark.png")) else {
             return false
         }
 

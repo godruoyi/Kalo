@@ -52,6 +52,7 @@ struct SettingsView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var store: CalendarStore
     @ObservedObject private var updater = Updater.shared
+    @ObservedObject private var holidayStore = HolidayStore.shared
     @State private var selectedTab: SettingsTab
     @State private var hoveredTab: SettingsTab?
     @State private var previewDate: Date = Date()
@@ -219,12 +220,20 @@ struct SettingsView: View {
         let nextSummary: NextEventMenuBarSummary? = store.upNextEvent.map {
             NextEventMenuBarSummary(title: $0.title, startDate: $0.startDate, endDate: $0.endDate)
         }
+        let annotation = settings.showLunarInMenuBar
+            ? CalendarAnnotations.summary(
+                for: previewDate,
+                calendar: settings.effectiveCalendar,
+                options: settings.annotationOptions(holidaysByDate: holidayStore.holidaysByDate)
+            )
+            : nil
         let previewText = MenuBarFormatter.formatTitle(
             date: previewDate,
             config: settings.menuBarConfig,
             locale: settings.effectiveLocale,
             calendar: settings.effectiveCalendar,
-            nextEvent: nextSummary
+            nextEvent: nextSummary,
+            annotation: annotation
         )
 
         return VStack(alignment: .leading, spacing: Design.sectionSpacing) {
@@ -340,6 +349,11 @@ struct SettingsView: View {
                 SettingsRowDivider()
                 SettingRow(label: L.t("Show Week Number")) {
                     SettingSwitch(isOn: $settings.showWeekNumber)
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Lunar Date")) {
+                    SettingSwitch(isOn: $settings.showLunarInMenuBar)
                 }
 
                 SettingsRowDivider()
@@ -553,7 +567,10 @@ struct SettingsView: View {
             }
 
             // Display Preferences
-            SettingsGroup(title: L.t("Calendar Display")) {
+            SettingsGroup(
+                title: L.t("Calendar Display"),
+                footer: L.t("Holiday data is automatically synced from mainland China public holiday announcements.")
+            ) {
                 SettingRow(label: L.t("First Day of Week")) {
                     PillSegmentedControl(
                         options: FirstDayOfWeekOption.allCases,
@@ -565,6 +582,27 @@ struct SettingsView: View {
                 SettingsRowDivider()
                 SettingRow(label: L.t("Show Week Numbers in Calendar")) {
                     SettingSwitch(isOn: $settings.showCalendarWeekNumbers)
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Show Lunar Calendar"),
+                    description: L.t("Lunar dates, traditional festivals, and zodiac labels.")
+                ) {
+                    SettingSwitch(isOn: $settings.showLunarCalendar)
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Solar Terms")) {
+                    SettingSwitch(isOn: $settings.showSolarTerms)
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Show Statutory Holidays"),
+                    description: L.t("Mainland China public holidays and adjusted workdays, synced automatically.")
+                ) {
+                    SettingSwitch(isOn: $settings.showStatutoryHolidays)
                 }
 
                 SettingsRowDivider()

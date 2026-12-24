@@ -71,6 +71,7 @@ struct MenuBarConfig: Equatable, Sendable {
     var customFormat: String = ""
     var showNextEvent: Bool = false
     var nextEventMaxLength: Int = 22
+    var showLunarDate: Bool = false
 }
 
 struct NextEventMenuBarSummary: Equatable, Sendable {
@@ -84,8 +85,9 @@ enum MenuBarFormatter {
         date: Date,
         config: MenuBarConfig,
         locale: Locale = .current,
-        calendar: Calendar = .current,
-        nextEvent: NextEventMenuBarSummary? = nil
+        calendar: Calendar = Calendar(identifier: .gregorian),
+        nextEvent: NextEventMenuBarSummary? = nil,
+        annotation: String? = nil
     ) -> String {
         let custom = config.customFormat.trimmingCharacters(in: .whitespacesAndNewlines)
         var core: String
@@ -96,6 +98,9 @@ enum MenuBarFormatter {
             df.calendar = calendar
             df.dateFormat = custom
             core = df.string(from: date)
+            if config.showLunarDate, let annotation, !annotation.isEmpty {
+                core = "\(core)  ·  \(annotation)"
+            }
         } else {
             var parts: [String] = []
 
@@ -134,6 +139,10 @@ enum MenuBarFormatter {
                     df.dateFormat = config.showAMPM ? "\(base) a" : base
                 }
                 parts.append(df.string(from: date))
+            }
+
+            if config.showLunarDate, let annotation, !annotation.isEmpty {
+                parts.append(annotation)
             }
 
             core = parts.joined(separator: " ")
@@ -185,7 +194,7 @@ enum MenuBarFormatter {
 
     /// Render a crisp template icon for the menu bar.
     @MainActor
-    static func menuBarIcon(style: MenuBarIconStyle, date: Date, calendar: Calendar = .current) -> NSImage? {
+    static func menuBarIcon(style: MenuBarIconStyle, date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> NSImage? {
         switch style {
         case .none:
             return nil
