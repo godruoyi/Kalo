@@ -6,6 +6,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case menuBar
     case calendar
+    case meetingAccounts
     case worldClocks
 
     var id: String { rawValue }
@@ -14,6 +15,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .menuBar: return "Menu Bar"
         case .calendar: return "Calendar"
+        case .meetingAccounts: return "Integrations"
         case .worldClocks: return "World Clocks"
         case .general: return "General"
         }
@@ -23,6 +25,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .menuBar: return "Customize what appears in the macOS menu bar."
         case .calendar: return "Choose calendars, week layout, and event filtering."
+        case .meetingAccounts: return "Connect meeting platforms through macOS Calendar."
         case .worldClocks: return "Track live times across cities in the popover footer."
         case .general: return "Language, appearance, startup, and app diagnostics."
         }
@@ -32,6 +35,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .menuBar: return "clock.fill"
         case .calendar: return "calendar"
+        case .meetingAccounts: return "video.fill"
         case .worldClocks: return "globe"
         case .general: return "gearshape.fill"
         }
@@ -42,6 +46,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .menuBar: return Color(hex: 0x2F7CF6)
         case .calendar: return Color(hex: 0xE5484D)
+        case .meetingAccounts: return Color(hex: 0x6E56CF)
         case .worldClocks: return Color(hex: 0x2E9E6B)
         case .general: return Color(hex: 0x7A7F87)
         }
@@ -57,6 +62,7 @@ struct SettingsView: View {
     @State private var hoveredTab: SettingsTab?
     @State private var previewDate: Date = Date()
     @State private var timeZoneQuery: String = ""
+    @State private var selectedMeetingProvider: MeetingIntegrationProvider = .tencentMeeting
 
     private let previewTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -180,38 +186,82 @@ struct SettingsView: View {
     // MARK: - Detail Content Area
 
     private var detailPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Design.sectionSpacing) {
-                // Page header blended smoothly into the top area
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(L.t(selectedTab.titleKey))
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text(L.t(selectedTab.subtitleKey))
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+        GeometryReader { geometry in
+            ScrollView {
+                if selectedTab == .meetingAccounts {
+                    meetingAccountsDetailPane(minHeight: geometry.size.height)
+                } else {
+                    standardDetailPane
                 }
+            }
+            .scrollIndicators(.never)
+        }
+    }
+
+    private var pageHeaderText: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(L.t(selectedTab.titleKey))
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(.primary)
+            Text(L.t(selectedTab.subtitleKey))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var standardDetailPane: some View {
+        VStack(alignment: .leading, spacing: Design.sectionSpacing) {
+            pageHeaderText
                 .padding(.bottom, 2)
 
-                switch selectedTab {
-                case .menuBar:
-                    menuBarTab
-                case .calendar:
-                    calendarTab
-                case .worldClocks:
-                    worldClocksTab
-                case .general:
-                    generalTab
-                }
+            switch selectedTab {
+            case .menuBar:
+                menuBarTab
+            case .calendar:
+                calendarTab
+            case .meetingAccounts:
+                EmptyView()
+            case .worldClocks:
+                worldClocksTab
+            case .general:
+                generalTab
+            }
+        }
+        .frame(maxWidth: Design.contentMaxWidth, alignment: .leading)
+        .padding(.horizontal, Design.pagePadding)
+        .padding(.top, 26)
+        .padding(.bottom, 30)
+        .frame(maxWidth: .infinity, alignment: .top)
+        .background(ScrollViewScrollerHider())
+    }
+
+    private func meetingAccountsDetailPane(minHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 16) {
+                pageHeaderText
+                Spacer(minLength: 12)
+                MeetingProviderPicker(selection: $selectedMeetingProvider)
             }
             .frame(maxWidth: Design.contentMaxWidth, alignment: .leading)
             .padding(.horizontal, Design.pagePadding)
             .padding(.top, 26)
-            .padding(.bottom, 30)
-            .frame(maxWidth: .infinity, alignment: .top)
-            .background(ScrollViewScrollerHider())
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Rectangle()
+                .fill(Design.settingsRowDivider)
+                .frame(height: 1)
+
+            MeetingAccountsSettingsView(store: store, provider: selectedMeetingProvider)
+                .frame(maxWidth: Design.contentMaxWidth, alignment: .leading)
+                .padding(.horizontal, Design.pagePadding)
+                .padding(.top, 20)
+                .padding(.bottom, 30)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Design.settingsCardFill)
         }
-        .scrollIndicators(.never)
+        .frame(minHeight: minHeight, alignment: .top)
+        .background(ScrollViewScrollerHider())
     }
 
     // MARK: - Menu Bar Tab

@@ -86,7 +86,7 @@ enum ScreenshotGenerator {
 
         // 1. Menu Bar & Popover (Dark)
         let popoverScene = PopoverScreenshotScene(settings: settings, store: store, now: now, wallpaper: wallpaper)
-        guard render(view: popoverScene, size: CGSize(width: 640, height: 680), to: dir.appendingPathComponent("popover-dark.png")) else {
+        guard render(view: popoverScene, size: CGSize(width: 640, height: 730), to: dir.appendingPathComponent("popover-dark.png")) else {
             return false
         }
 

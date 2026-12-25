@@ -36,6 +36,10 @@ build:
 		echo "   No local v* tag found; keeping version from Info.plist"; \
 	fi
 	@if [ -f $(APP_DIR)/Resources/AppIcon.icns ]; then cp $(APP_DIR)/Resources/AppIcon.icns $(APP)/Contents/Resources/; fi
+	@if [ -d $(APP_DIR)/Resources/MeetingGuides ]; then \
+		mkdir -p $(APP)/Contents/Resources/MeetingGuides; \
+		cp $(APP_DIR)/Resources/MeetingGuides/* $(APP)/Contents/Resources/MeetingGuides/; \
+	fi
 	@HASH="$$(./$(APP_DIR)/scripts/ensure-cert.sh)"; \
 	if [ -z "$$HASH" ]; then echo "✗ Signing certificate not found; see README for troubleshooting"; exit 1; fi; \
 	codesign --force --sign "$$HASH" --identifier $(BUNDLE_ID) --timestamp=none $(APP)

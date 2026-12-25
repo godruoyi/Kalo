@@ -675,6 +675,7 @@ final class CalendarStore: ObservableObject {
             color: NSColor,
             location: String? = nil,
             notes: String? = nil,
+            url: URL? = nil,
             attendees: Int = 0
         ) -> CalendarEventItem {
             CalendarEventItem(
@@ -689,51 +690,80 @@ final class CalendarStore: ObservableObject {
                 calendarColor: color,
                 location: location,
                 notes: notes,
-                url: nil,
+                url: url,
                 attendeeCount: attendees,
                 isDeclined: false,
-                meetingLink: MeetingLinkParser.extract(url: nil, location: location, notes: notes),
+                meetingLink: MeetingLinkParser.extract(url: url, location: location, notes: notes),
                 isSample: false
             )
         }
-
-        let soonStart = now.addingTimeInterval(12 * 60)
-        let soonEnd = soonStart.addingTimeInterval(30 * 60)
 
         let items: [CalendarEventItem] = [
             makeEvent(
                 id: "d-allday",
                 title: "Q4 Sprint Planning Week",
-                start: today,
-                end: cal.date(byAdding: .day, value: 1, to: today) ?? today,
+                start: day(1, hour: 0),
+                end: day(2, hour: 0),
                 allDay: true,
                 calID: "demo-eng",
                 calTitle: "Engineering",
                 color: .systemOrange
             ),
             makeEvent(
-                id: "d-meet",
-                title: "Daily Standup & Sync",
-                start: soonStart,
-                end: soonEnd,
+                id: "d-zoom",
+                title: "Zoom Meeting",
+                start: day(0, hour: 9, minute: 0),
+                end: day(0, hour: 9, minute: 30),
                 calID: "demo-work",
                 calTitle: "Work",
                 color: .systemBlue,
-                location: "https://meet.google.com/abc-defg-hij",
-                notes: "Release readiness & menu bar polish.",
-                attendees: 6
+                location: "https://us02web.zoom.us/j/89123456789",
+                attendees: 5
             ),
             makeEvent(
-                id: "d-zoom",
-                title: "Design Critique",
-                start: day(0, hour: 16, minute: 0),
-                end: day(0, hour: 17, minute: 0),
+                id: "d-meet",
+                title: "Google Meet",
+                start: day(0, hour: 10, minute: 30),
+                end: day(0, hour: 11, minute: 0),
+                calID: "demo-eng",
+                calTitle: "Engineering",
+                color: .systemOrange,
+                location: "https://meet.google.com/abc-defg-hij",
+                attendees: 4
+            ),
+            makeEvent(
+                id: "d-facebook",
+                title: "Facebook",
+                start: day(0, hour: 13, minute: 0),
+                end: day(0, hour: 13, minute: 30),
+                calID: "demo-personal",
+                calTitle: "Personal",
+                color: .systemGreen,
+                location: "Facebook",
+                url: URL(string: "https://www.facebook.com/rooms/1234567890"),
+                attendees: 3
+            ),
+            makeEvent(
+                id: "d-tencent",
+                title: "腾讯会议",
+                start: day(0, hour: 15, minute: 0),
+                end: day(0, hour: 15, minute: 30),
                 calID: "demo-design",
                 calTitle: "Design",
                 color: .systemPurple,
-                location: "Zoom",
-                notes: "https://us02web.zoom.us/j/89123456789",
-                attendees: 4
+                location: "https://meeting.tencent.com/dm/AbCdEf123456",
+                attendees: 6
+            ),
+            makeEvent(
+                id: "d-feishu",
+                title: "飞书会议",
+                start: day(0, hour: 16, minute: 30),
+                end: day(0, hour: 17, minute: 0),
+                calID: "demo-work",
+                calTitle: "Work",
+                color: .systemBlue,
+                location: "https://vc.feishu.cn/j/123456789",
+                attendees: 8
             ),
             makeEvent(
                 id: "d-prev1",
