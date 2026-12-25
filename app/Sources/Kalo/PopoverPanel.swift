@@ -2,123 +2,41 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Observable arrow position shared between the panel controller and the SwiftUI chrome.
-@MainActor
-final class PopoverChromeModel: ObservableObject {
-    /// Horizontal center of the arrow, measured from the leading edge of the popover body.
-    @Published var arrowCenterX: CGFloat = 0
-}
-
-/// Popover body plus top arrow drawn as a single continuous path.
+/// Rounded popover body without a menu bar arrow.
 ///
-/// `NSPopover` renders its arrow with a system vibrancy material that never matches Kalo's
-/// near-opaque background, leaving a translucent gray wedge under the menu bar. Drawing the
-/// chrome ourselves keeps the arrow pixel-identical to the body in every appearance and over
-/// any wallpaper or app window.
+/// System menu bar extras such as Wi-Fi and Control Center hang a plain rounded panel below the
+/// menu bar. `NSPopover` draws its arrow with a system vibrancy material that never matches
+/// Kalo's near-opaque background and also competes with the status item context menu, so we
+/// draw the chrome ourselves without an arrow.
 struct PopoverChromeShape: Shape {
     var cornerRadius: CGFloat = 12
-    var arrowWidth: CGFloat = 24
-    var arrowHeight: CGFloat = 10
-    var arrowCenterX: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
-        let bodyRect = CGRect(
-            x: rect.minX,
-            y: rect.minY + arrowHeight,
-            width: rect.width,
-            height: max(0, rect.height - arrowHeight)
-        )
-        let radius = min(cornerRadius, bodyRect.width / 2, bodyRect.height / 2)
-        let left = bodyRect.minX
-        let right = bodyRect.maxX
-        let top = bodyRect.minY
-        let bottom = bodyRect.maxY
-        let tipY = rect.minY
-
-        let halfArrow = arrowWidth / 2
-        let minCenter = left + radius + halfArrow
-        let maxCenter = right - radius - halfArrow
-        let centerX = min(max(arrowCenterX, minCenter), max(left + halfArrow, maxCenter))
-
-        var path = Path()
-        path.move(to: CGPoint(x: left, y: top + radius))
-        path.addArc(
-            center: CGPoint(x: left + radius, y: top + radius),
-            radius: radius,
-            startAngle: .degrees(180),
-            endAngle: .degrees(270),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: centerX - halfArrow, y: top))
-        path.addLine(to: CGPoint(x: centerX - 2.2, y: tipY + 1.8))
-        path.addQuadCurve(
-            to: CGPoint(x: centerX + 2.2, y: tipY + 1.8),
-            control: CGPoint(x: centerX, y: tipY)
-        )
-        path.addLine(to: CGPoint(x: centerX + halfArrow, y: top))
-        path.addLine(to: CGPoint(x: right - radius, y: top))
-        path.addArc(
-            center: CGPoint(x: right - radius, y: top + radius),
-            radius: radius,
-            startAngle: .degrees(270),
-            endAngle: .degrees(360),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: right, y: bottom - radius))
-        path.addArc(
-            center: CGPoint(x: right - radius, y: bottom - radius),
-            radius: radius,
-            startAngle: .degrees(0),
-            endAngle: .degrees(90),
-            clockwise: false
-        )
-        path.addLine(to: CGPoint(x: left + radius, y: bottom))
-        path.addArc(
-            center: CGPoint(x: left + radius, y: bottom - radius),
-            radius: radius,
-            startAngle: .degrees(90),
-            endAngle: .degrees(180),
-            clockwise: false
-        )
-        path.closeSubpath()
-        return path
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).path(in: rect)
     }
 }
 
 /// Wraps the popover content in the custom chrome and reserves transparent margin for the shadow.
 struct PopoverChromeView<Content: View>: View {
-    @ObservedObject var model: PopoverChromeModel
     let cornerRadius: CGFloat
-    let arrowWidth: CGFloat
-    let arrowHeight: CGFloat
     let shadowPadding: CGFloat
     let content: Content
 
     var body: some View {
         ZStack(alignment: .top) {
-            PopoverChromeShape(
-                cornerRadius: cornerRadius,
-                arrowWidth: arrowWidth,
-                arrowHeight: arrowHeight,
-                arrowCenterX: shadowPadding + model.arrowCenterX
-            )
-            .fill(Design.popoverBackground)
-            .overlay(
-                PopoverChromeShape(
-                    cornerRadius: cornerRadius,
-                    arrowWidth: arrowWidth,
-                    arrowHeight: arrowHeight,
-                    arrowCenterX: shadowPadding + model.arrowCenterX
+            PopoverChromeShape(cornerRadius: cornerRadius)
+                .fill(Design.popoverBackground)
+                .overlay(
+                    PopoverChromeShape(cornerRadius: cornerRadius)
+                        .stroke(Design.popoverHairline, lineWidth: 1)
                 )
-                .stroke(Design.popoverHairline, lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.22), radius: 10, x: 0, y: 4)
+                .shadow(color: .black.opacity(0.22), radius: 10, x: 0, y: 4)
 
             content
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, arrowHeight)
         }
         .padding(shadowPadding)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -159,15 +77,30 @@ final class PopoverHostingController<Content: View>: NSHostingController<Content
 /// Shared geometry for the custom popover chrome.
 enum PopoverChromeMetrics {
     static let cornerRadius: CGFloat = 12
-    static let arrowWidth: CGFloat = 24
-    static let arrowHeight: CGFloat = 10
     static let shadowPadding: CGFloat = 18
+    /// Gap between the bottom of the menu bar and the top of the panel, matching system menus.
+    static let menuBarGap: CGFloat = 5
+    static let screenMargin: CGFloat = 8
 
     static func panelHeight(contentHeight: CGFloat) -> CGFloat {
-        contentHeight + arrowHeight + shadowPadding * 2
+        contentHeight + shadowPadding * 2
     }
 
-    /// Resizes a panel to fit new content while keeping its top edge (and arrow tip) anchored.
+    /// Horizontal origin of the panel body. Like system menu bar menus, the panel's trailing edge
+    /// aligns with the status item's trailing edge and shifts left as needed to stay on screen.
+    static func bodyMinX(
+        anchorMaxX: CGFloat,
+        bodyWidth: CGFloat,
+        visibleFrame: CGRect,
+        margin: CGFloat = screenMargin
+    ) -> CGFloat {
+        let minX = visibleFrame.minX + margin
+        let maxX = max(minX, visibleFrame.maxX - margin - bodyWidth)
+        let preferred = anchorMaxX - bodyWidth
+        return min(max(preferred, minX), maxX)
+    }
+
+    /// Resizes a panel to fit new content while keeping its top edge anchored under the menu bar.
     static func resizedFrame(current: NSRect, contentHeight: CGFloat) -> NSRect {
         let height = panelHeight(contentHeight: contentHeight)
         return NSRect(
@@ -221,7 +154,8 @@ final class PopoverPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         isFloatingPanel = true
-        level = .popUpMenu
+        // Below popUpMenu so status item context menus always draw above the panel.
+        level = .statusBar
         hidesOnDeactivate = false
         isMovable = false
         isMovableByWindowBackground = false
@@ -231,13 +165,11 @@ final class PopoverPanel: NSPanel {
     }
 }
 
-/// Owns the calendar panel, positions it under the status item, and keeps the arrow aligned
-/// with the status item button.
+/// Owns the calendar panel and positions it under the status item like a system menu bar menu.
 @MainActor
 final class PopoverPanelController {
     private let panel: PopoverPanel
     private let hostingController: PopoverHostingController<PopoverChromeView<AnyView>>
-    private let model = PopoverChromeModel()
     private var escapeMonitor: Any?
 
     /// Invoked when the panel asks to close (e.g. Escape pressed).
@@ -249,10 +181,7 @@ final class PopoverPanelController {
         panel = PopoverPanel()
         hostingController = PopoverHostingController(
             rootView: PopoverChromeView(
-                model: model,
                 cornerRadius: PopoverChromeMetrics.cornerRadius,
-                arrowWidth: PopoverChromeMetrics.arrowWidth,
-                arrowHeight: PopoverChromeMetrics.arrowHeight,
                 shadowPadding: PopoverChromeMetrics.shadowPadding,
                 content: AnyView(content())
             )
@@ -278,7 +207,7 @@ final class PopoverPanelController {
             ideal = hostingController.view.fittingSize
         }
         let bodyWidth = Design.popoverWidth
-        let chromeHeight = PopoverChromeMetrics.arrowHeight + PopoverChromeMetrics.shadowPadding * 2
+        let chromeHeight = PopoverChromeMetrics.shadowPadding * 2
         let idealContentHeight = max(0, ideal.height - chromeHeight)
         let size = NSSize(
             width: max(ideal.width, bodyWidth + PopoverChromeMetrics.shadowPadding * 2),
@@ -290,18 +219,18 @@ final class PopoverPanelController {
         let screen = buttonWindow.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? .zero
 
-        // Keep the popover body inside the screen while the arrow keeps pointing at the status item.
-        let margin: CGFloat = 8
-        var bodyMinX = anchor.midX - bodyWidth / 2
-        bodyMinX = min(
-            max(bodyMinX, visible.minX + margin),
-            max(visible.minX + margin, visible.maxX - margin - bodyWidth))
+        // Trailing-align the panel with the status item like system menu bar menus; when the item
+        // sits near the screen edge the panel shifts left and stays inside the visible frame.
+        let bodyMinX = PopoverChromeMetrics.bodyMinX(
+            anchorMaxX: anchor.maxX,
+            bodyWidth: bodyWidth,
+            visibleFrame: visible
+        )
         let originX = (bodyMinX - PopoverChromeMetrics.shadowPadding).rounded()
 
-        // The arrow tip touches the bottom edge of the menu bar item.
-        let originY = (anchor.minY + PopoverChromeMetrics.shadowPadding - size.height).rounded()
-
-        model.arrowCenterX = anchor.midX - bodyMinX
+        // Hang the panel just below the menu bar, like a system menu bar menu.
+        let bodyTopY = anchor.minY - PopoverChromeMetrics.menuBarGap
+        let originY = (bodyTopY + PopoverChromeMetrics.shadowPadding - size.height).rounded()
 
         panel.setFrame(
             NSRect(x: originX, y: originY, width: size.width, height: size.height),
@@ -321,7 +250,7 @@ final class PopoverPanelController {
     /// Follows SwiftUI content height changes (date switching, event list, update banner) while
     /// keeping the panel anchored under the menu bar item.
     private func resizePanel(preferredSize: CGSize) {
-        let chromeHeight = PopoverChromeMetrics.arrowHeight + PopoverChromeMetrics.shadowPadding * 2
+        let chromeHeight = PopoverChromeMetrics.shadowPadding * 2
         let contentHeight = max(0, preferredSize.height - chromeHeight)
         guard panel.isVisible, contentHeight > 0 else { return }
         let newFrame = PopoverChromeMetrics.resizedFrame(current: panel.frame, contentHeight: contentHeight)

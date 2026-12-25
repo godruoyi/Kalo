@@ -323,9 +323,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if event.type == .rightMouseDown || event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
             closePopover()
-            if let button = statusItem.button {
-                contextMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
-            }
+            // Use the native status item menu placement so the menu hangs directly under the
+            // menu bar item, including when the menu bar is shown as a full-screen overlay.
+            statusItem.popUpMenu(contextMenu)
         } else {
             togglePopover()
         }

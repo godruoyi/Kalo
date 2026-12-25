@@ -300,8 +300,6 @@ private struct PopoverScreenshotScene: View {
     let now: Date
     let wallpaper: NSImage?
 
-    @StateObject private var chromeModel = PopoverChromeModel()
-
     var body: some View {
         ZStack(alignment: .top) {
             WallpaperBackdrop(wallpaper: wallpaper)
@@ -310,10 +308,7 @@ private struct PopoverScreenshotScene: View {
                 SeamlessMenuBarStrip(settings: settings, now: now, highlightKalo: true)
 
                 PopoverChromeView(
-                    model: chromeModel,
                     cornerRadius: PopoverChromeMetrics.cornerRadius,
-                    arrowWidth: PopoverChromeMetrics.arrowWidth,
-                    arrowHeight: PopoverChromeMetrics.arrowHeight,
                     shadowPadding: PopoverChromeMetrics.shadowPadding,
                     content: AnyView(
                         PopoverView(
@@ -325,16 +320,11 @@ private struct PopoverScreenshotScene: View {
                         )
                     )
                 )
-                .offset(y: -PopoverChromeMetrics.shadowPadding)
+                .offset(y: -(PopoverChromeMetrics.shadowPadding - PopoverChromeMetrics.menuBarGap))
                 .frame(
                     width: Design.popoverWidth + PopoverChromeMetrics.shadowPadding * 2,
                     alignment: .trailing
                 )
-                .padding(.trailing, 24 - PopoverChromeMetrics.shadowPadding)
-                .onAppear {
-                    // Point the arrow at the highlighted Kalo menu bar item.
-                    chromeModel.arrowCenterX = 265
-                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

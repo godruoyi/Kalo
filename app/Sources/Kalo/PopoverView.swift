@@ -51,7 +51,7 @@ struct PopoverView: View {
             }
         }
         .frame(width: Design.popoverWidth)
-        // Surface and arrow are drawn by PopoverChromeView so the arrow matches the popover background.
+        // Surface is drawn by PopoverChromeView so the panel matches the design tokens in every appearance.
         .preferredColorScheme(settings.appearance.colorScheme)
         .onReceive(clockTimer) { tick in
             now = tick

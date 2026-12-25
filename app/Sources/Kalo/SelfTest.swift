@@ -815,27 +815,16 @@ enum SelfTest {
             expect(Design.accentForegroundColor(for: .systemBlue) == .white, "Blue accent keeps white foreground")
         }
 
-        private static func testPopoverChromeShape() {
+    private static func testPopoverChromeShape() {
         let rect = CGRect(x: 0, y: 0, width: 320, height: 200)
-        let centered = PopoverChromeShape(
-            cornerRadius: 12,
-            arrowWidth: 24,
-            arrowHeight: 10,
-            arrowCenterX: 160
-        ).path(in: rect)
-        let bounds = centered.boundingRect
+        let path = PopoverChromeShape(cornerRadius: 12).path(in: rect)
+        let bounds = path.boundingRect
         expect(abs(bounds.minX) < 0.01 && abs(bounds.maxX - 320) < 0.01, "Chrome spans the full width")
-        expect(bounds.minY >= 0 && bounds.minY <= 2, "Arrow tip stays at the top edge")
-        expect(abs(bounds.maxY - 200) < 0.01, "Chrome spans the full height")
-        expect(centered.contains(CGPoint(x: 160, y: 2)), "Arrow tip is filled at the requested center")
-        expect(!centered.contains(CGPoint(x: 40, y: 2)), "Area beside the arrow stays transparent")
-        expect(!centered.contains(CGPoint(x: 1, y: 1)), "Rounded corner stays transparent")
-
-        // Arrow is clamped inside the rounded corners for extreme offsets.
-        for offset in [-500.0, 900.0] as [CGFloat] {
-            let clamped = PopoverChromeShape(arrowCenterX: offset).path(in: rect).boundingRect
-            expect(clamped.minX >= -0.01 && clamped.maxX <= 320.01, "Arrow offset \(offset) stays within the shape")
-        }
+        expect(abs(bounds.minY) < 0.01 && abs(bounds.maxY - 200) < 0.01, "Chrome spans the full height")
+        expect(path.contains(CGPoint(x: 160, y: 2)), "No arrow: top edge is filled at the center")
+        expect(path.contains(CGPoint(x: 160, y: 100)), "Chrome interior is filled")
+        expect(!path.contains(CGPoint(x: 1, y: 1)), "Rounded corner stays transparent")
+        expect(!path.contains(CGPoint(x: -1, y: 100)), "Outside point stays transparent")
     }
 
     private static func testHolidayData() {
@@ -1911,90 +1900,46 @@ enum SelfTest {
     }
 
     private static func testPropertyPopoverChromeShape() {
-        property("Popover chrome stays inside its bounds and clamps the arrow to rounded corners", iterations: 200) { rng in
-            let width = CGFloat(rng.double(in: 120...520))
-            let height = CGFloat(rng.double(in: 100...420))
+        property("Popover chrome fills its bounds with rounded corners", iterations: 200) { rng in
+            let width = CGFloat(rng.double(in: 100...520))
+            let height = CGFloat(rng.double(in: 80...420))
             let cornerRadius = CGFloat(rng.double(in: 4...20))
-            let arrowWidth = CGFloat(rng.double(in: 12...36))
-            let arrowHeight = CGFloat(rng.double(in: 5...16))
-            let requestedCenter = CGFloat(rng.double(in: -200...(Double(width) + 200)))
             let rect = CGRect(x: 0, y: 0, width: width, height: height)
-
-            let shape = PopoverChromeShape(
-                cornerRadius: cornerRadius,
-                arrowWidth: arrowWidth,
-                arrowHeight: arrowHeight,
-                arrowCenterX: requestedCenter
-            )
-            let path = shape.path(in: rect)
+            let path = PopoverChromeShape(cornerRadius: cornerRadius).path(in: rect)
             let bounds = path.boundingRect
-            if bounds.minX < -0.01 || bounds.maxX > width + 0.01 || bounds.maxY > height + 0.01 {
+            if bounds.minX < -0.05 || bounds.minY < -0.05
+                || bounds.maxX > width + 0.05 || bounds.maxY > height + 0.05
+            {
                 return "path escapes rect: \(bounds) in \(rect)"
             }
-            if abs(bounds.minX) > 0.01 || abs(bounds.maxX - width) > 0.01 || abs(bounds.maxY - height) > 0.01 {
+            if abs(bounds.minX) > 0.05 || abs(bounds.minY) > 0.05
+                || abs(bounds.maxX - width) > 0.05 || abs(bounds.maxY - height) > 0.05
+            {
                 return "path does not span the rect: \(bounds)"
             }
-            if bounds.minY < -0.01 || bounds.minY > 2.01 {
-                return "arrow tip is off the top edge: \(bounds.minY)"
+            // No arrow: the top edge is filled straight across the middle.
+            let interior: [CGPoint] = [
+                CGPoint(x: width / 2, y: 1),
+                CGPoint(x: width / 2, y: height / 2),
+                CGPoint(x: width / 2, y: height - 0.5),
+                CGPoint(x: 0.5, y: height / 2),
+                CGPoint(x: width - 0.5, y: height / 2),
+            ]
+            for point in interior where !path.contains(point) {
+                return "interior point \(point) missing"
             }
-
-            let bodyHeight = height - arrowHeight
-            let radius = min(cornerRadius, width / 2, bodyHeight / 2)
-            let halfArrow = arrowWidth / 2
-            let minCenter = radius + halfArrow
-            let maxCenter = width - radius - halfArrow
-            let clampedCenter = min(max(requestedCenter, minCenter), maxCenter)
-            let tipY = max(1.0, arrowHeight * 0.5)
-            if !path.contains(CGPoint(x: clampedCenter, y: tipY)) {
-                return "arrow tip missing at center \(clampedCenter) (requested \(requestedCenter))"
-            }
-            if !path.contains(CGPoint(x: width / 2, y: arrowHeight + bodyHeight * 0.5)) {
-                return "body center missing from path"
-            }
-            let outside: [CGPoint] = [
+            let exterior: [CGPoint] = [
                 CGPoint(x: -2, y: height / 2),
                 CGPoint(x: width + 2, y: height / 2),
                 CGPoint(x: width / 2, y: -2),
                 CGPoint(x: width / 2, y: height + 2),
-                CGPoint(x: 0.5, y: arrowHeight + 0.5),
-                CGPoint(x: width - 0.5, y: arrowHeight + 0.5),
+                CGPoint(x: 0.5, y: 0.5),
+                CGPoint(x: width - 0.5, y: 0.5),
                 CGPoint(x: 0.5, y: height - 0.5),
                 CGPoint(x: width - 0.5, y: height - 0.5),
             ]
-            for point in outside where path.contains(point) {
-                return "path unexpectedly contains \(point)"
-            }
-            let leftX = clampedCenter - halfArrow - 3
-            let rightX = clampedCenter + halfArrow + 3
-            if leftX >= 1 {
-                if path.contains(CGPoint(x: leftX, y: 1)) { return "path contains point left of arrow: \(leftX)" }
-            } else if rightX <= width - 1 {
-                if path.contains(CGPoint(x: rightX, y: 1)) { return "path contains point right of arrow: \(rightX)" }
-            } else {
-                return "no room beside arrow for geometry \(rect)"
-            }
-            // Extreme offsets saturate to the clamped corners.
-            let farLeftShape = PopoverChromeShape(
-                cornerRadius: cornerRadius, arrowWidth: arrowWidth, arrowHeight: arrowHeight,
-                arrowCenterX: -10_000)
-            let farLeft = farLeftShape.path(in: rect)
-            if !farLeft.contains(CGPoint(x: minCenter, y: tipY)) {
-                return "far-left arrow not clamped to minCenter"
-            }
-            let farLeftSideX = minCenter + halfArrow + 3
-            if farLeftSideX <= width - 1 && farLeft.contains(CGPoint(x: farLeftSideX, y: 1)) {
-                return "far-left arrow is wider than expected"
-            }
-            let farRightShape = PopoverChromeShape(
-                cornerRadius: cornerRadius, arrowWidth: arrowWidth, arrowHeight: arrowHeight,
-                arrowCenterX: width + 10_000)
-            let farRight = farRightShape.path(in: rect)
-            if !farRight.contains(CGPoint(x: maxCenter, y: tipY)) {
-                return "far-right arrow not clamped to maxCenter"
-            }
-            let farRightSideX = maxCenter - halfArrow - 3
-            if farRightSideX >= 1 && farRight.contains(CGPoint(x: farRightSideX, y: 1)) {
-                return "far-right arrow is wider than expected"
+            for point in exterior where path.contains(point) {
+                return "outside point \(point) filled"
             }
             return nil
         }
@@ -2015,7 +1960,7 @@ enum SelfTest {
             if resized.minX != current.minX || resized.width != current.width {
                 return "horizontal geometry changed"
             }
-            let chrome = PopoverChromeMetrics.arrowHeight + PopoverChromeMetrics.shadowPadding * 2
+            let chrome = PopoverChromeMetrics.shadowPadding * 2
             if abs(resized.height - (contentHeight + chrome)) > 0.001 {
                 return "height \(resized.height) != \(contentHeight + chrome)"
             }
@@ -2029,6 +1974,53 @@ enum SelfTest {
             }
             let grown = PopoverChromeMetrics.resizedFrame(current: resized, contentHeight: contentHeight + 100)
             if abs(grown.maxY - current.maxY) > 0.001 { return "growth detached from the menu bar" }
+            return nil
+        }
+        // Regression: the panel trailing-aligns with the status item and shifts left near the screen edge.
+        property("Panel horizontal placement follows the status item and stays on screen", iterations: 250) { rng in
+            let visible = CGRect(
+                x: rng.double(in: -200...200),
+                y: 0,
+                width: rng.double(in: 800...3000),
+                height: rng.double(in: 700...1200)
+            )
+            let bodyWidth = Design.popoverWidth
+            let margin = PopoverChromeMetrics.screenMargin
+            let anchorMaxX = visible.minX + rng.double(in: -50...(Double(visible.width) + 50))
+            let placedMinX = PopoverChromeMetrics.bodyMinX(
+                anchorMaxX: anchorMaxX, bodyWidth: bodyWidth, visibleFrame: visible)
+            let placedMaxX = placedMinX + bodyWidth
+            if placedMinX < visible.minX + margin - 0.001 {
+                return "panel crosses the left margin: \(placedMinX) in \(visible)"
+            }
+            if placedMaxX > visible.maxX - margin + 0.001 {
+                return "panel crosses the right margin: \(placedMaxX) in \(visible)"
+            }
+            let preferredMinX = anchorMaxX - bodyWidth
+            let fitsOnScreen = preferredMinX >= visible.minX + margin
+                && preferredMinX + bodyWidth <= visible.maxX - margin
+            if fitsOnScreen && abs(placedMaxX - anchorMaxX) > 0.001 {
+                return "panel not trailing-aligned with anchor: \(placedMaxX) != \(anchorMaxX)"
+            }
+            // Moving the anchor right never moves the panel left.
+            let shiftedAnchor = anchorMaxX + rng.double(in: 0...100)
+            let shiftedMinX = PopoverChromeMetrics.bodyMinX(
+                anchorMaxX: shiftedAnchor, bodyWidth: bodyWidth, visibleFrame: visible)
+            if shiftedMinX < placedMinX - 0.001 {
+                return "panel moved left when anchor moved right"
+            }
+            // An item near the right edge pulls the panel left instead of hugging the screen edge.
+            let farRightMinX = PopoverChromeMetrics.bodyMinX(
+                anchorMaxX: visible.maxX - 1, bodyWidth: bodyWidth, visibleFrame: visible)
+            if farRightMinX + bodyWidth > visible.maxX - margin + 0.001 {
+                return "panel overflowed at the right edge"
+            }
+            let insetAnchor = visible.maxX - bodyWidth - margin - 40
+            let insetMinX = PopoverChromeMetrics.bodyMinX(
+                anchorMaxX: insetAnchor, bodyWidth: bodyWidth, visibleFrame: visible)
+            if abs(insetMinX + bodyWidth - insetAnchor) > 0.001 {
+                return "panel should trail-align when the anchor fits on screen"
+            }
             return nil
         }
     }
