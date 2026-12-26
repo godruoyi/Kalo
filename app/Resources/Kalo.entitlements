@@ -5,12 +5,15 @@
   CI / package-release.sh re-signing; local `make build` uses a self-signed certificate
   without Hardened Runtime and does not need this file.
 
-  Hardened Runtime blocks calendar access by default: com.apple.security.personal-information.calendars
-  must be declared, otherwise release builds silently return no EventKit calendar data.
+  Hardened Runtime blocks calendar and reminder access by default: the corresponding
+  personal-information entitlements must be declared, otherwise release builds silently
+  return no EventKit data.
 -->
 <plist version="1.0">
 <dict>
     <key>com.apple.security.personal-information.calendars</key>
+    <true/>
+    <key>com.apple.security.personal-information.reminders</key>
     <true/>
 </dict>
 </plist>

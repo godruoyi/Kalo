@@ -27,7 +27,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             w.contentMaxSize = size
             w.center()
             let hosting = NSHostingView(
-                rootView: SettingsView(settings: Settings.shared, store: CalendarStore.shared)
+                rootView: SettingsView(
+                    settings: Settings.shared,
+                    store: CalendarStore.shared,
+                    reminderStore: ReminderStore.shared
+                )
                     .ignoresSafeArea()
             )
             hosting.frame = NSRect(origin: .zero, size: size)
@@ -53,6 +57,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         NotificationCenter.default.post(name: .kaloSelectGeneralSettingsTab, object: nil)
     }
 
+    func showRemindersTab() {
+        show()
+        NotificationCenter.default.post(name: .kaloSelectRemindersSettingsTab, object: nil)
+    }
+
     func applyAppearance(_ appearance: NSAppearance?) {
         window?.appearance = appearance
     }
@@ -62,4 +71,5 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
 extension Notification.Name {
     static let kaloSelectGeneralSettingsTab = Notification.Name("KaloSelectGeneralSettingsTab")
+    static let kaloSelectRemindersSettingsTab = Notification.Name("KaloSelectRemindersSettingsTab")
 }

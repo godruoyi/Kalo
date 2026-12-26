@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observeStateChanges()
 
         CalendarStore.shared.reloadAll()
+        ReminderStore.shared.reloadAll()
         HolidayStore.shared.refreshIfNeeded(calendar: Settings.shared.effectiveCalendar)
         MeetingReminderManager.shared.configureNotificationsIfAvailable()
         if Settings.shared.remindersEnabled && Settings.shared.reminderStyle != .floatingCard {
@@ -87,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ReminderStore.shared.flushPendingCompletions()
         tickTimer?.invalidate()
         removeGlobalClickMonitor()
     }
@@ -121,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             PopoverView(
                 settings: Settings.shared,
                 store: CalendarStore.shared,
+                reminderStore: ReminderStore.shared,
                 onOpenSettings: { [weak self] in
                     self?.closePopover()
                     SettingsWindowController.shared.show()
@@ -153,6 +156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let openCalItem = NSMenuItem(title: L.t("Open Calendar App"), action: #selector(openCalendarApp), keyEquivalent: "")
         openCalItem.target = self
         contextMenu.addItem(openCalItem)
+
+        let openRemItem = NSMenuItem(title: L.t("Open Reminders App"), action: #selector(openRemindersApp), keyEquivalent: "")
+        openRemItem.target = self
+        contextMenu.addItem(openRemItem)
 
         contextMenu.addItem(NSMenuItem.separator())
 
@@ -363,11 +370,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Refresh EventKit asynchronously in the background if stale (> 15s)
         CalendarStore.shared.reloadIfStale(maxAge: 15)
+        ReminderStore.shared.reloadIfStale(maxAge: 15)
         // Throttled silent background check for newer GitHub Releases (60s cooldown)
         Updater.shared.checkIfDue(minInterval: 60)
     }
 
     private func closePopover() {
+        ReminderStore.shared.flushPendingCompletions()
         let wasShown = popover.isShown
         popover.hide()
         if wasShown {
@@ -394,6 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func refreshCalendars() {
         CalendarStore.shared.reloadAll()
+        ReminderStore.shared.reloadAll()
         updateStatusItem()
     }
 
@@ -401,6 +411,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
+    }
+
+    @objc private func openRemindersApp() {
+        ReminderStore.shared.openRemindersApp()
     }
 
     @objc private func openSettings() {

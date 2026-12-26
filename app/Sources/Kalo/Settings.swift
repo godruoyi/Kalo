@@ -76,6 +76,20 @@ enum ReminderLeadMinutes: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
 }
 
+enum RemindersDisplayLayout: String, CaseIterable, Identifiable {
+    case merged
+    case separate
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .merged: return "Merged Timeline"
+        case .separate: return "Separate Section"
+        }
+    }
+}
+
 struct WorldClockItem: Identifiable, Codable, Equatable, Hashable {
     var id: String { timeZoneIdentifier }
     let timeZoneIdentifier: String
@@ -145,6 +159,17 @@ final class Settings: ObservableObject {
     @Published var remindOnlyWithMeetingLink: Bool { didSet { save(remindOnlyWithMeetingLink, "remindOnlyWithMeetingLink") } }
     @Published var reminderSoundEnabled: Bool { didSet { save(reminderSoundEnabled, "reminderSoundEnabled") } }
 
+    // MARK: - Apple Reminders
+    @Published var showRemindersInPopover: Bool { didSet { save(showRemindersInPopover, "showRemindersInPopover") } }
+    @Published var remindersLayout: RemindersDisplayLayout { didSet { save(remindersLayout.rawValue, "remindersLayout") } }
+    @Published var showOverdueRemindersOnToday: Bool { didSet { save(showOverdueRemindersOnToday, "showOverdueRemindersOnToday") } }
+    @Published var showCompletedReminders: Bool { didSet { save(showCompletedReminders, "showCompletedReminders") } }
+    @Published var showUndatedReminders: Bool { didSet { save(showUndatedReminders, "showUndatedReminders") } }
+    @Published var showReminderIndicatorsInCalendar: Bool { didSet { save(showReminderIndicatorsInCalendar, "showReminderIndicatorsInCalendar") } }
+    @Published var disabledReminderListIDs: Set<String> {
+        didSet { save(Array(disabledReminderListIDs), "disabledReminderListIDs") }
+    }
+
     // MARK: - World Clocks
     @Published var showWorldClocks: Bool { didSet { save(showWorldClocks, "showWorldClocks") } }
     @Published var worldClocks: [WorldClockItem] {
@@ -210,6 +235,14 @@ final class Settings: ObservableObject {
         self.reminderLeadMinutes = ReminderLeadMinutes(rawValue: defaults.integer(forKey: "reminderLeadMinutes")) ?? .two
         self.remindOnlyWithMeetingLink = defaults.object(forKey: "remindOnlyWithMeetingLink") as? Bool ?? true
         self.reminderSoundEnabled = defaults.object(forKey: "reminderSoundEnabled") as? Bool ?? true
+
+        self.showRemindersInPopover = defaults.object(forKey: "showRemindersInPopover") as? Bool ?? true
+        self.remindersLayout = RemindersDisplayLayout(rawValue: defaults.string(forKey: "remindersLayout") ?? "") ?? .merged
+        self.showOverdueRemindersOnToday = defaults.object(forKey: "showOverdueRemindersOnToday") as? Bool ?? true
+        self.showCompletedReminders = defaults.object(forKey: "showCompletedReminders") as? Bool ?? false
+        self.showUndatedReminders = defaults.object(forKey: "showUndatedReminders") as? Bool ?? false
+        self.showReminderIndicatorsInCalendar = defaults.object(forKey: "showReminderIndicatorsInCalendar") as? Bool ?? true
+        self.disabledReminderListIDs = Set(defaults.stringArray(forKey: "disabledReminderListIDs") ?? [])
 
         self.showWorldClocks = defaults.object(forKey: "showWorldClocks") as? Bool ?? true
         if let data = defaults.data(forKey: "worldClocks"),
@@ -327,6 +360,18 @@ final class Settings: ObservableObject {
             disabledCalendarIDs.remove(id)
         } else {
             disabledCalendarIDs.insert(id)
+        }
+    }
+
+    func isReminderListEnabled(_ id: String) -> Bool {
+        !disabledReminderListIDs.contains(id)
+    }
+
+    func setReminderListEnabled(_ id: String, enabled: Bool) {
+        if enabled {
+            disabledReminderListIDs.remove(id)
+        } else {
+            disabledReminderListIDs.insert(id)
         }
     }
 

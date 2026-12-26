@@ -5,6 +5,7 @@ import SwiftUI
 struct PopoverView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var store: CalendarStore
+    @ObservedObject var reminderStore: ReminderStore = .shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var holidayStore = HolidayStore.shared
     let onOpenSettings: () -> Void
@@ -12,7 +13,10 @@ struct PopoverView: View {
     let onQuit: () -> Void
 
     @State private var expandedEventID: String?
+    @State private var expandedReminderID: String?
     @State private var copiedEventID: String?
+    @State private var isRemindersCollapsed: Bool = false
+    @State private var isUndatedCollapsed: Bool = true
     @State private var now: Date = Date()
 
     // Popover shows minute-level times & countdowns — ticking every 15s avoids needless 1Hz SwiftUI diffs
@@ -202,7 +206,15 @@ struct PopoverView: View {
                     }
 
                     Button {
+                        reminderStore.openRemindersApp()
+                        onClosePopover()
+                    } label: {
+                        Label(L.t("Open Reminders App"), systemImage: "checklist")
+                    }
+
+                    Button {
                         store.reloadAll()
+                        reminderStore.reloadAll()
                     } label: {
                         Label(L.t("Refresh"), systemImage: "arrow.clockwise")
                     }
@@ -270,7 +282,15 @@ struct PopoverView: View {
 
     private func dayCellView(_ cell: CalendarDayCell, reserveLabelSpace: Bool) -> some View {
         let isSelected = calendar.isDate(cell.date, inSameDayAs: store.selectedDate)
-        let dots = store.dotColors(on: cell.date)
+        let eventDots = store.dotColors(on: cell.date)
+        let reminderDots = (settings.showRemindersInPopover && settings.showReminderIndicatorsInCalendar && isRemindersActive)
+            ? reminderStore.indicatorColors(on: cell.date)
+            : []
+        let indicators = ReminderOrganizer.composeDayIndicators(
+            eventColors: eventDots,
+            reminderColors: reminderDots,
+            limit: 3
+        )
 
         return Button {
             store.selectDate(cell.date)
@@ -318,13 +338,20 @@ struct PopoverView: View {
                 }
 
                 HStack(spacing: 2) {
-                    if dots.isEmpty {
+                    if indicators.isEmpty {
                         Color.clear.frame(width: 3.5, height: 3.5)
                     } else {
-                        ForEach(Array(dots.enumerated()), id: \.offset) { _, color in
-                            Circle()
-                                .fill(isSelected ? Color.accentColor : Design.readableEventColor(color))
-                                .frame(width: 3.5, height: 3.5)
+                        ForEach(Array(indicators.enumerated()), id: \.offset) { _, ind in
+                            let color = isSelected ? Color.accentColor : Design.readableEventColor(ind.color)
+                            if ind.kind == .event {
+                                Circle()
+                                    .fill(color)
+                                    .frame(width: 3.5, height: 3.5)
+                            } else {
+                                Circle()
+                                    .strokeBorder(color, lineWidth: 1.05)
+                                    .frame(width: 4.0, height: 4.0)
+                            }
                         }
                     }
                 }
@@ -379,9 +406,28 @@ struct PopoverView: View {
         settings.activeCalendarGroup != nil
     }
 
+    private var isRemindersActive: Bool {
+        settings.showRemindersInPopover && (settings.useSampleEvents || reminderStore.authState == .authorized)
+    }
+
+    private var shouldShowRemindersConnectBar: Bool {
+        settings.showRemindersInPopover && !settings.useSampleEvents && reminderStore.authState != .authorized
+    }
+
     private var eventsSection: some View {
-        let dayEvents = store.events(on: store.selectedDate)
-        let needsScroll = dayEvents.count > 5
+        let calendarReady = settings.useSampleEvents || store.authState == .authorized
+        let dayEvents = calendarReady ? store.events(on: store.selectedDate) : []
+        let dayReminders = isRemindersActive ? reminderStore.reminders(on: store.selectedDate, today: now) : []
+        let undated = (isRemindersActive && settings.showUndatedReminders) ? reminderStore.undatedReminders : []
+
+        let visibleReminderRows = isRemindersCollapsed ? 0 : dayReminders.count
+        let visibleUndatedRows = isUndatedCollapsed ? 0 : undated.count
+        let estimatedRows = dayEvents.count
+            + visibleReminderRows
+            + (dayReminders.isEmpty ? 0 : (settings.remindersLayout == .separate ? 1 : 0))
+            + (undated.isEmpty ? 0 : 1 + visibleUndatedRows)
+        let needsScroll = estimatedRows > 5
+        let isEmptyAll = calendarReady && dayEvents.isEmpty && dayReminders.isEmpty && undated.isEmpty
 
         return VStack(alignment: .leading, spacing: 0) {
             // Selected Day Subheader + Native Group Dropdown Menu
@@ -397,6 +443,7 @@ struct PopoverView: View {
                     Button {
                         settings.useSampleEvents = false
                         store.reloadAll()
+                        reminderStore.reloadAll()
                     } label: {
                         Text(L.t("Exit Sample"))
                             .font(.system(size: 9.5, weight: .semibold))
@@ -416,13 +463,15 @@ struct PopoverView: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
 
-            if !settings.useSampleEvents && store.authState != .authorized {
+            if !calendarReady {
                 permissionCard
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-            } else if dayEvents.isEmpty {
+                    .padding(.bottom, (dayReminders.isEmpty && undated.isEmpty) ? 10 : 8)
+            }
+
+            if isEmptyAll {
                 VStack(spacing: 3) {
-                    Text(L.t("No Events"))
+                    Text(isRemindersActive ? L.t("No Events or Reminders") : L.t("No Events"))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Design.popoverSecondaryText)
                     Text(L.t("Enjoy your free day"))
@@ -431,29 +480,372 @@ struct PopoverView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
-            } else if needsScroll {
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 5) {
-                        ForEach(dayEvents) { event in
-                            eventRow(event)
-                        }
+            } else if !dayEvents.isEmpty || !dayReminders.isEmpty || !undated.isEmpty {
+                let agendaBody = agendaListContent(
+                    dayEvents: dayEvents,
+                    dayReminders: dayReminders,
+                    undated: undated
+                )
+                if needsScroll {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        agendaBody
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 10)
+                            .background(ScrollViewScrollerHider())
                     }
+                    .scrollIndicators(.never)
+                    .frame(height: 292)
+                } else {
+                    agendaBody
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 10)
+                }
+            }
+
+            if shouldShowRemindersConnectBar {
+                remindersConnectBar
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
-                    .background(ScrollViewScrollerHider())
-                }
-                .scrollIndicators(.never)
-                .frame(height: 278)
-            } else {
-                VStack(spacing: 5) {
-                    ForEach(dayEvents) { event in
-                        eventRow(event)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
             }
         }
+    }
+
+    @ViewBuilder
+    private func agendaListContent(
+        dayEvents: [CalendarEventItem],
+        dayReminders: [ReminderItem],
+        undated: [ReminderItem]
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if settings.remindersLayout == .merged {
+                let merged = ReminderOrganizer.mergeTimeline(
+                    events: dayEvents,
+                    reminders: dayReminders,
+                    calendar: calendar,
+                    today: now
+                )
+                ForEach(merged) { entry in
+                    switch entry {
+                    case .event(let event):
+                        eventRow(event)
+                    case .reminder(let reminder):
+                        reminderRow(reminder)
+                    }
+                }
+            } else {
+                ForEach(dayEvents) { event in
+                    eventRow(event)
+                }
+
+                if !dayReminders.isEmpty {
+                    remindersSectionHeader(
+                        title: L.t("Reminders"),
+                        count: dayReminders.count,
+                        isCollapsed: $isRemindersCollapsed
+                    )
+                    .padding(.top, dayEvents.isEmpty ? 0 : 4)
+
+                    if !isRemindersCollapsed {
+                        ForEach(dayReminders) { reminder in
+                            reminderRow(reminder)
+                        }
+                    }
+                }
+            }
+
+            if !undated.isEmpty {
+                remindersSectionHeader(
+                    title: L.t("No Due Date"),
+                    count: undated.count,
+                    isCollapsed: $isUndatedCollapsed
+                )
+                .padding(.top, (dayEvents.isEmpty && dayReminders.isEmpty) ? 0 : 4)
+
+                if !isUndatedCollapsed {
+                    ForEach(undated) { reminder in
+                        reminderRow(reminder)
+                    }
+                }
+            }
+        }
+    }
+
+    private func remindersSectionHeader(
+        title: String,
+        count: Int,
+        isCollapsed: Binding<Bool>
+    ) -> some View {
+        HStack(spacing: 5) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    isCollapsed.wrappedValue.toggle()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isCollapsed.wrappedValue ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(Design.popoverAuxiliaryText)
+                        .frame(width: 10)
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Design.popoverSecondaryText)
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Design.popoverSecondaryText)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Design.popoverCardFill, in: Capsule())
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .withoutFocusRing()
+
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 1)
+    }
+
+    private func reminderRow(_ item: ReminderItem) -> some View {
+        let isExpanded = expandedReminderID == item.id
+        let visuallyCompleted = reminderStore.isVisuallyCompleted(item)
+        let isPendingHide = reminderStore.pendingCompletionIDs.contains(item.id)
+        let isPastDay = !visuallyCompleted && ReminderOrganizer.isPastDueDay(item, today: now, calendar: calendar)
+        let isOverdue = !visuallyCompleted && ReminderOrganizer.isOverdue(item, now: now, calendar: calendar)
+        let accent = Design.readableEventColor(item.listColor)
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 7) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        reminderStore.toggleCompletion(item)
+                    }
+                } label: {
+                    ZStack {
+                        if visuallyCompleted {
+                            Circle()
+                                .fill(accent)
+                                .frame(width: 14, height: 14)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                        } else {
+                            Circle()
+                                .strokeBorder(accent, lineWidth: 1.5)
+                                .frame(width: 14, height: 14)
+                        }
+                    }
+                    .frame(width: 20, height: 22)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .withoutFocusRing()
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .strikethrough(visuallyCompleted, color: .secondary)
+                        .foregroundStyle(visuallyCompleted ? Design.popoverSecondaryText : Color.primary)
+                        .lineLimit(isExpanded ? 3 : 1)
+
+                    HStack(spacing: 5) {
+                        if isPastDay, let due = item.dueDate {
+                            Text(L.t("Overdue"))
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4.5)
+                                .padding(.vertical, 0.5)
+                                .background(Design.festivalRed, in: Capsule())
+
+                            Text(reminderOverdueDateText(due, hasTime: item.hasDueTime))
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(Design.festivalRed)
+                                .lineLimit(1)
+                        } else if let due = item.dueDate, item.hasDueTime {
+                            Text(formattedReminderTime(due))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(isOverdue ? Design.festivalRed : (visuallyCompleted ? Design.popoverAuxiliaryText : Design.popoverSecondaryText))
+                            Text("· \(item.listTitle)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Design.popoverAuxiliaryText)
+                                .lineLimit(1)
+                        } else if item.dueDate != nil {
+                            Text(L.t("All-day"))
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(visuallyCompleted ? Design.popoverAuxiliaryText : Design.popoverSecondaryText)
+                            Text("· \(item.listTitle)")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Design.popoverAuxiliaryText)
+                                .lineLimit(1)
+                        } else {
+                            Text(item.listTitle)
+                                .font(.system(size: 10))
+                                .foregroundStyle(Design.popoverAuxiliaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                if isPendingHide {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            reminderStore.toggleCompletion(item)
+                        }
+                    } label: {
+                        Text(L.t("Undo"))
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .withoutFocusRing()
+                } else if let badge = item.priority.badgeText, !visuallyCompleted {
+                    Text(badge)
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(item.priority == .high ? Design.festivalRed : Design.workdayOrange)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    expandedReminderID = isExpanded ? nil : item.id
+                }
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label(item.listTitle, systemImage: "checklist")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Design.popoverSecondaryText)
+                        .lineLimit(1)
+
+                    if let notes = item.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                        Text(notes)
+                            .font(.system(size: 10))
+                            .foregroundStyle(Design.popoverSecondaryText)
+                            .lineLimit(3)
+                            .padding(5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4.5))
+                    }
+
+                    HStack(spacing: 6) {
+                        if let url = item.url {
+                            Button {
+                                NSWorkspace.shared.open(url)
+                                onClosePopover()
+                            } label: {
+                                Label(url.host ?? url.absoluteString, systemImage: "link")
+                                    .font(.system(size: 10))
+                                    .lineLimit(1)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+
+                        if !item.isSample {
+                            Button {
+                                reminderStore.openReminderInRemindersApp(item)
+                                onClosePopover()
+                            } label: {
+                                Label(L.t("Open in Reminders"), systemImage: "arrow.up.forward.app")
+                                    .font(.system(size: 10))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+                .padding(.leading, 27)
+                .padding(.top, 2)
+            }
+        }
+        .padding(.horizontal, 7.5)
+        .padding(.vertical, 6)
+        .opacity(visuallyCompleted ? 0.62 : 1)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isExpanded ? Design.popoverCardHoverFill : Design.popoverCardFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(Design.popoverCardStroke, lineWidth: 1)
+        )
+    }
+
+    private var remindersConnectBar: some View {
+        let isDenied = reminderStore.authState == .denied || reminderStore.authState == .restricted
+        return HStack(spacing: 7) {
+            Image(systemName: "checklist")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(isDenied ? Color.orange : Color(hex: 0xF59E0B))
+
+            Text(isDenied ? L.t("Reminders Access Denied") : L.t("Connect Apple Reminders"))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Design.popoverSecondaryText)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if isDenied {
+                Button(L.t("Settings")) {
+                    reminderStore.openRemindersPrivacySettings()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            } else {
+                Button(L.t("Allow")) {
+                    reminderStore.requestAccess()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+            }
+
+            Button {
+                settings.showRemindersInPopover = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Design.popoverAuxiliaryText)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .withoutFocusRing()
+            .help(L.t("Dismiss"))
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6.5)
+        .background(Design.popoverCardFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(Design.popoverCardStroke, lineWidth: 1)
+        )
+    }
+
+    private func formattedReminderTime(_ date: Date) -> String {
+        let f = PopoverFormatCache.timeFormatter(locale: locale, calendar: calendar, use24h: settings.use24HourClock, timeZone: .current)
+        return f.string(from: date)
+    }
+
+    private func reminderOverdueDateText(_ date: Date, hasTime: Bool) -> String {
+        let dayPart: String
+        if calendar.isDateInYesterday(date) {
+            dayPart = L.t("Yesterday")
+        } else {
+            dayPart = PopoverFormatCache.shortDate(for: date, locale: locale, calendar: calendar)
+        }
+        if hasTime {
+            return "\(dayPart) \(formattedReminderTime(date))"
+        }
+        return dayPart
     }
 
     private var calendarGroupMenu: some View {
@@ -576,6 +968,7 @@ struct PopoverView: View {
                 Button(L.t("Preview with Sample Events")) {
                     settings.useSampleEvents = true
                     store.reloadAll()
+                    reminderStore.reloadAll()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -977,6 +1370,7 @@ struct PopoverView: View {
 private enum PopoverFormatCache {
     private static var monthFormatters: [String: DateFormatter] = [:]
     private static var headingFormatters: [String: DateFormatter] = [:]
+    private static var shortDateFormatters: [String: DateFormatter] = [:]
     private static var timeFormatters: [String: DateFormatter] = [:]
 
     static func monthTitle(for date: Date, locale: Locale, calendar: Calendar) -> String {
@@ -1005,6 +1399,22 @@ private enum PopoverFormatCache {
             nf.locale = locale
             nf.setLocalizedDateFormatFromTemplate("EEEMMMd")
             headingFormatters[key] = nf
+            f = nf
+        }
+        f.calendar = calendar
+        return f.string(from: date)
+    }
+
+    static func shortDate(for date: Date, locale: Locale, calendar: Calendar) -> String {
+        let key = locale.identifier
+        let f: DateFormatter
+        if let cached = shortDateFormatters[key] {
+            f = cached
+        } else {
+            let nf = DateFormatter()
+            nf.locale = locale
+            nf.setLocalizedDateFormatFromTemplate("MMMd")
+            shortDateFormatters[key] = nf
             f = nf
         }
         f.calendar = calendar

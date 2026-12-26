@@ -75,6 +75,7 @@ enum SelfTest {
         testDesignAccessibility()
         testPopoverChromeShape()
         testMeetingReminderPolicy()
+        testReminderOrganizer()
         testUpdater()
 
         testPropertyMenuBarFormatting()
@@ -87,6 +88,7 @@ enum SelfTest {
         testPropertyPopoverChromeShape()
         testPropertyPopoverTogglePolicy()
         testPropertyMeetingReminderPolicy()
+        testPropertyReminderOrganizer()
         testPropertyUpdater()
 
         print("\nSelfTest summary: \(passed) passed, \(failed) failed")
@@ -2281,6 +2283,216 @@ enum SelfTest {
                   let decoded = try? JSONDecoder().decode(UpdateManifest.self, from: encoded)
             else { return "manifest failed to round-trip" }
             if decoded != manifest { return "manifest changed during round-trip" }
+            return nil
+        }
+    }
+
+    // MARK: - Apple Reminders Organizer
+
+    private static func makeTestReminder(
+        id: String,
+        title: String = "Task",
+        dueDate: Date? = nil,
+        hasDueTime: Bool = false,
+        isCompleted: Bool = false,
+        priority: ReminderPriority = .none,
+        color: NSColor = .systemOrange
+    ) -> ReminderItem {
+        ReminderItem(
+            id: id,
+            externalIdentifier: nil,
+            title: title,
+            notes: nil,
+            url: nil,
+            dueDate: dueDate,
+            hasDueTime: hasDueTime,
+            isCompleted: isCompleted,
+            completionDate: isCompleted ? dueDate : nil,
+            priority: priority,
+            listID: "list-1",
+            listTitle: "Work",
+            listColor: color,
+            sourceTitle: "iCloud",
+            isSample: false
+        )
+    }
+
+    private static func testReminderOrganizer() {
+        let cal = utcCalendar
+        let today = utcDate(2026, 12, 26, hour: 10)
+        let yesterday = utcDate(2026, 12, 25, hour: 0)
+        let earlierToday = utcDate(2026, 12, 26, hour: 9)
+        let laterToday = utcDate(2026, 12, 26, hour: 15)
+        let tomorrow = utcDate(2026, 12, 27, hour: 0)
+
+        // Priority mapping from RFC 5545 EventKit raw values
+        expect(ReminderPriority.fromEventKit(0) == .none, "Priority 0 maps to none")
+        expect(ReminderPriority.fromEventKit(1) == .high, "Priority 1 maps to high")
+        expect(ReminderPriority.fromEventKit(4) == .high, "Priority 4 maps to high")
+        expect(ReminderPriority.fromEventKit(5) == .medium, "Priority 5 maps to medium")
+        expect(ReminderPriority.fromEventKit(6) == .low, "Priority 6 maps to low")
+        expect(ReminderPriority.fromEventKit(9) == .low, "Priority 9 maps to low")
+        expect(ReminderPriority.high.badgeText == "!!!", "High priority badge is !!!")
+
+        // Overdue detection
+        let pastDayItem = makeTestReminder(id: "r1", dueDate: yesterday, hasDueTime: false)
+        let pastDayDone = makeTestReminder(id: "r2", dueDate: yesterday, hasDueTime: false, isCompleted: true)
+        let earlierTimed = makeTestReminder(id: "r3", dueDate: earlierToday, hasDueTime: true)
+        let allDayToday = makeTestReminder(id: "r4", dueDate: today, hasDueTime: false)
+        let laterTimed = makeTestReminder(id: "r5", dueDate: laterToday, hasDueTime: true)
+        let futureItem = makeTestReminder(id: "r6", dueDate: tomorrow, hasDueTime: false)
+        let undatedItem = makeTestReminder(id: "r7", dueDate: nil, hasDueTime: false)
+
+        expect(ReminderOrganizer.isPastDueDay(pastDayItem, today: today, calendar: cal), "Yesterday incomplete is past due day")
+        expect(!ReminderOrganizer.isPastDueDay(pastDayDone, today: today, calendar: cal), "Completed yesterday is not past due day")
+        expect(!ReminderOrganizer.isPastDueDay(earlierTimed, today: today, calendar: cal), "Earlier today is not past due day")
+        expect(ReminderOrganizer.isOverdue(earlierTimed, now: today, calendar: cal), "Earlier timed today is overdue")
+        expect(!ReminderOrganizer.isOverdue(allDayToday, now: today, calendar: cal), "All-day today is not overdue")
+        expect(!ReminderOrganizer.isOverdue(laterTimed, now: today, calendar: cal), "Later today is not overdue")
+        expect(!ReminderOrganizer.isOverdue(futureItem, now: today, calendar: cal), "Tomorrow is not overdue")
+        expect(!ReminderOrganizer.isOverdue(undatedItem, now: today, calendar: cal), "Undated is not overdue")
+
+        // Sorting & Today overdue aggregation (with deduplication)
+        let todayReminders = ReminderOrganizer.remindersForDate(
+            today,
+            monthByDayKey: ["2026-12-26": [laterTimed, allDayToday, pastDayDone]],
+            overdue: [pastDayItem],
+            showOverdueOnToday: true,
+            dayKey: "2026-12-26",
+            calendar: cal,
+            today: today
+        )
+        expect(todayReminders.map(\.id) == ["r1", "r4", "r5", "r2"], "Today reminders place overdue first, then all-day, timed, completed")
+
+        let tomorrowReminders = ReminderOrganizer.remindersForDate(
+            tomorrow,
+            monthByDayKey: ["2026-12-27": [futureItem]],
+            overdue: [pastDayItem],
+            showOverdueOnToday: true,
+            dayKey: "2026-12-27",
+            calendar: cal,
+            today: today
+        )
+        expect(tomorrowReminders.map(\.id) == ["r6"], "Overdue reminders do not leak onto non-today dates")
+
+        // Merged timeline interleaving
+        let allDayEv = CalendarEventItem(
+            id: "e-allday",
+            eventIdentifier: "e-allday",
+            title: "Offsite",
+            startDate: utcDate(2026, 12, 26, hour: 0),
+            endDate: utcDate(2026, 12, 27, hour: 0),
+            isAllDay: true,
+            calendarID: "c1",
+            calendarTitle: "Work",
+            calendarColor: .systemBlue,
+            location: nil,
+            notes: nil,
+            url: nil,
+            attendeeCount: 0,
+            isDeclined: false,
+            meetingLink: nil,
+            isSample: false
+        )
+        let noonEv = CalendarEventItem(
+            id: "e-noon",
+            eventIdentifier: "e-noon",
+            title: "Lunch Sync",
+            startDate: utcDate(2026, 12, 26, hour: 12),
+            endDate: utcDate(2026, 12, 26, hour: 13),
+            isAllDay: false,
+            calendarID: "c1",
+            calendarTitle: "Work",
+            calendarColor: .systemBlue,
+            location: nil,
+            notes: nil,
+            url: nil,
+            attendeeCount: 0,
+            isDeclined: false,
+            meetingLink: nil,
+            isSample: false
+        )
+        let merged = ReminderOrganizer.mergeTimeline(
+            events: [allDayEv, noonEv],
+            reminders: [pastDayItem, earlierTimed, laterTimed, pastDayDone],
+            calendar: cal,
+            today: today
+        )
+        expect(
+            merged.map(\.id) == ["ev-e-allday", "rem-r1", "rem-r3", "ev-e-noon", "rem-r5", "rem-r2"],
+            "Merged timeline puts all-day/overdue first, interleaves timed items chronologically, and places completed last"
+        )
+
+        // Day indicator composition reserves a reminder ring slot when both exist
+        let mixedIndicators = ReminderOrganizer.composeDayIndicators(
+            eventColors: [.systemBlue, .systemGreen, .systemPurple],
+            reminderColors: [.systemOrange],
+            limit: 3
+        )
+        expect(mixedIndicators.count == 3, "Day indicators stay within limit of 3")
+        expect(
+            mixedIndicators.map(\.kind) == [.event, .event, .reminder],
+            "Day indicators reserve a slot for reminder ring alongside events"
+        )
+    }
+
+    private static func testPropertyReminderOrganizer() {
+        property("Day indicator composition always respects limit and includes both kinds when present", iterations: 150) { rng in
+            let limit = rng.int(in: 1...5)
+            let evCount = rng.int(in: 0...6)
+            let remCount = rng.int(in: 0...6)
+            let evColors = (0..<evCount).map { _ in rng.color() }
+            let remColors = (0..<remCount).map { _ in rng.color() }
+            let result = ReminderOrganizer.composeDayIndicators(
+                eventColors: evColors,
+                reminderColors: remColors,
+                limit: limit
+            )
+            if result.count > limit {
+                return "count \(result.count) exceeded limit \(limit)"
+            }
+            let expectedTotal = min(limit, evCount + remCount)
+            if result.count != expectedTotal {
+                return "expected \(expectedTotal) indicators, got \(result.count)"
+            }
+            if limit >= 2 && evCount > 0 && remCount > 0 {
+                if !result.contains(where: { $0.kind == .event }) { return "missing event indicator" }
+                if !result.contains(where: { $0.kind == .reminder }) { return "missing reminder indicator" }
+            }
+            return nil
+        }
+
+        property("Sorted reminders always place incomplete before completed and overdue first", iterations: 150) { rng in
+            let cal = utcCalendar
+            let today = utcDate(2026, 12, 26, hour: 12)
+            let count = rng.int(in: 1...15)
+            var items: [ReminderItem] = []
+            for idx in 0..<count {
+                let offsetDays = rng.int(in: -3...3)
+                let hasDue = rng.bool()
+                let hasTime = hasDue && rng.bool()
+                let due = hasDue
+                    ? cal.date(byAdding: .day, value: offsetDays, to: utcDate(2026, 12, 26, hour: rng.int(in: 0...23)))
+                    : nil
+                items.append(makeTestReminder(
+                    id: "p-\(idx)",
+                    title: randomEventTitle(&rng, minLength: 1, maxLength: 10),
+                    dueDate: due,
+                    hasDueTime: hasTime,
+                    isCompleted: rng.bool(),
+                    priority: ReminderPriority.fromEventKit(rng.int(in: 0...9))
+                ))
+            }
+            let sorted = ReminderOrganizer.sortReminders(items, calendar: cal, today: today)
+            if sorted.count != items.count { return "sort changed item count" }
+            var sawCompleted = false
+            for item in sorted {
+                if item.isCompleted {
+                    sawCompleted = true
+                } else if sawCompleted {
+                    return "incomplete item appeared after completed item"
+                }
+            }
             return nil
         }
     }

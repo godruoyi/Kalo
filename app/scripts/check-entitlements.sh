@@ -32,6 +32,8 @@ NSAppleEventsUsageDescription com.apple.security.automation.apple-events
 NSContactsUsageDescription com.apple.security.personal-information.addressbook
 NSCalendarsUsageDescription com.apple.security.personal-information.calendars
 NSCalendarsFullAccessUsageDescription com.apple.security.personal-information.calendars
+NSRemindersUsageDescription com.apple.security.personal-information.reminders
+NSRemindersFullAccessUsageDescription com.apple.security.personal-information.reminders
 NSLocationUsageDescription com.apple.security.personal-information.location
 MAP
 

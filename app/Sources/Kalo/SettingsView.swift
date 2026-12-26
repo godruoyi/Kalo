@@ -6,6 +6,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case menuBar
     case calendar
+    case reminders
     case meetingAccounts
     case worldClocks
 
@@ -15,6 +16,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .menuBar: return "Menu Bar"
         case .calendar: return "Calendar"
+        case .reminders: return "Reminders"
         case .meetingAccounts: return "Integrations"
         case .worldClocks: return "World Clocks"
         case .general: return "General"
@@ -25,6 +27,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .menuBar: return "Customize what appears in the macOS menu bar."
         case .calendar: return "Choose calendars, week layout, and event filtering."
+        case .reminders: return "Sync Apple Reminders lists, overdue tasks, and display preferences."
         case .meetingAccounts: return "Connect meeting platforms through macOS Calendar."
         case .worldClocks: return "Track live times across cities in the popover footer."
         case .general: return "Language, appearance, startup, and app diagnostics."
@@ -35,6 +38,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .menuBar: return "clock.fill"
         case .calendar: return "calendar"
+        case .reminders: return "checklist"
         case .meetingAccounts: return "video.fill"
         case .worldClocks: return "globe"
         case .general: return "gearshape.fill"
@@ -46,6 +50,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .menuBar: return Color(hex: 0x2F7CF6)
         case .calendar: return Color(hex: 0xE5484D)
+        case .reminders: return Color(hex: 0xF59E0B)
         case .meetingAccounts: return Color(hex: 0x6E56CF)
         case .worldClocks: return Color(hex: 0x2E9E6B)
         case .general: return Color(hex: 0x7A7F87)
@@ -56,6 +61,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var store: CalendarStore
+    @ObservedObject var reminderStore: ReminderStore
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var holidayStore = HolidayStore.shared
     @State private var selectedTab: SettingsTab
@@ -66,9 +72,15 @@ struct SettingsView: View {
 
     private let previewTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    init(settings: Settings, store: CalendarStore, initialTab: SettingsTab = .general) {
+    init(
+        settings: Settings,
+        store: CalendarStore,
+        reminderStore: ReminderStore? = nil,
+        initialTab: SettingsTab = .general
+    ) {
         self.settings = settings
         self.store = store
+        self.reminderStore = reminderStore ?? .shared
         _selectedTab = State(initialValue: initialTab)
     }
 
@@ -89,6 +101,9 @@ struct SettingsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .kaloSelectGeneralSettingsTab)) { _ in
             selectedTab = .general
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .kaloSelectRemindersSettingsTab)) { _ in
+            selectedTab = .reminders
         }
     }
 
@@ -219,6 +234,8 @@ struct SettingsView: View {
                 menuBarTab
             case .calendar:
                 calendarTab
+            case .reminders:
+                remindersTab
             case .meetingAccounts:
                 EmptyView()
             case .worldClocks:
@@ -744,10 +761,205 @@ struct SettingsView: View {
                     description: L.t("Use Sample Events (for testing without calendar data)")
                 ) {
                     SettingSwitch(isOn: $settings.useSampleEvents)
-                        .onChange(of: settings.useSampleEvents) { _, _ in store.reloadAll() }
+                        .onChange(of: settings.useSampleEvents) { _, _ in
+                            store.reloadAll()
+                            reminderStore.reloadAll()
+                        }
                 }
             }
         }
+    }
+
+    // MARK: - Reminders Tab
+
+    private var remindersTab: some View {
+        let grouped = groupedReminderLists()
+
+        return VStack(alignment: .leading, spacing: Design.sectionSpacing) {
+            // Permission & Master Toggle
+            SettingsGroup(title: L.t("Reminders Access")) {
+                SettingRow(
+                    label: L.t("Show Reminders in Popover"),
+                    description: L.t("Display due tasks alongside calendar events and check them off inline.")
+                ) {
+                    SettingSwitch(isOn: $settings.showRemindersInPopover)
+                        .onChange(of: settings.showRemindersInPopover) { _, enabled in
+                            if enabled {
+                                if reminderStore.authState == .notDetermined && !settings.useSampleEvents {
+                                    reminderStore.requestAccess()
+                                } else {
+                                    reminderStore.reloadAll()
+                                }
+                            }
+                        }
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("System Reminders Permission"),
+                    description: reminderStore.authState == .authorized
+                        ? L.t("Connected to Apple Reminders and synced lists.")
+                        : L.t("Grant access so Kalo can show due tasks, overdue reminders, and inline check-off.")
+                ) {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(reminderStore.authState == .authorized ? Color.green : Color.orange)
+                                .frame(width: 7, height: 7)
+                            Text(L.t(reminderStore.authState.titleKey))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Design.settingsControlFill, in: Capsule())
+
+                        if reminderStore.authState == .notDetermined {
+                            Button(L.t("Grant Reminders Access")) {
+                                reminderStore.requestAccess()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        } else if reminderStore.authState != .authorized {
+                            Button(L.t("Open System Settings")) {
+                                reminderStore.openRemindersPrivacySettings()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+
+                        Button {
+                            reminderStore.reloadAll()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11.5))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(L.t("Refresh Reminders"))
+                    }
+                }
+            }
+
+            // Display Preferences
+            SettingsGroup(title: L.t("Reminders Display")) {
+                SettingRow(label: L.t("Display Layout")) {
+                    PillSegmentedControl(
+                        options: RemindersDisplayLayout.allCases,
+                        selection: $settings.remindersLayout,
+                        label: { L.t($0.titleKey) }
+                    )
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Show Overdue on Today"),
+                    description: L.t("Surface incomplete reminders from previous days at the top of Today.")
+                ) {
+                    SettingSwitch(isOn: $settings.showOverdueRemindersOnToday)
+                }
+
+                SettingsRowDivider()
+                SettingRow(label: L.t("Show Completed Reminders")) {
+                    SettingSwitch(isOn: $settings.showCompletedReminders)
+                        .onChange(of: settings.showCompletedReminders) { _, _ in
+                            reminderStore.reloadAll()
+                        }
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Show Undated Reminders"),
+                    description: L.t("Display reminders without a due date in a collapsible inbox section.")
+                ) {
+                    SettingSwitch(isOn: $settings.showUndatedReminders)
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Show Indicators on Calendar"),
+                    description: L.t("Show hollow rings on calendar days that have incomplete reminders.")
+                ) {
+                    SettingSwitch(isOn: $settings.showReminderIndicatorsInCalendar)
+                }
+            }
+
+            // Reminder Lists Selection Grouped by Source
+            SettingsGroup(title: L.t("Reminder Lists")) {
+                if reminderStore.lists.isEmpty {
+                    SettingRow(label: L.t("No reminder lists found")) {
+                        EmptyView()
+                    }
+                } else {
+                    HStack {
+                        Text(L.f("%d of %d lists enabled", enabledReminderListCount, reminderStore.lists.count))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L.t("Select All")) {
+                            settings.disabledReminderListIDs.removeAll()
+                            reminderStore.reloadAll()
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11.5))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+
+                    ForEach(Array(grouped.enumerated()), id: \.element.source) { groupIndex, group in
+                        if groupIndex > 0 || !reminderStore.lists.isEmpty {
+                            SettingsRowDivider(inset: 0)
+                        }
+                        Text(group.source)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .textCase(.uppercase)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 9)
+                            .padding(.bottom, 4)
+
+                        ForEach(Array(group.lists.enumerated()), id: \.element.id) { idx, list in
+                            if idx > 0 {
+                                SettingsRowDivider(inset: 34)
+                            }
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(Color(nsColor: list.color))
+                                    .frame(width: 9, height: 9)
+                                Text(list.title)
+                                    .font(.system(size: 13))
+                                Spacer()
+                                SettingSwitch(isOn: Binding(
+                                    get: { settings.isReminderListEnabled(list.id) },
+                                    set: { enabled in
+                                        settings.setReminderListEnabled(list.id, enabled: enabled)
+                                        reminderStore.reloadAll()
+                                    }
+                                ))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8.5)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var enabledReminderListCount: Int {
+        reminderStore.lists.filter { settings.isReminderListEnabled($0.id) }.count
+    }
+
+    private func groupedReminderLists() -> [(source: String, lists: [ReminderListInfo])] {
+        var order: [String] = []
+        var map: [String: [ReminderListInfo]] = [:]
+        for list in reminderStore.lists {
+            let key = list.sourceTitle.isEmpty ? L.t("Reminders") : list.sourceTitle
+            if map[key] == nil { order.append(key) }
+            map[key, default: []].append(list)
+        }
+        return order.map { ($0, map[$0] ?? []) }
     }
 
     private var enabledCalendarCount: Int {

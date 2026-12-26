@@ -152,6 +152,7 @@ final class CalendarStore: ObservableObject {
     static let shared = CalendarStore()
 
     private let eventStore = EKEventStore()
+    var sharedEventStore: EKEventStore { eventStore }
     private let fetchQueue = DispatchQueue(label: "com.godruoyi.kalo.eventkit", qos: .userInitiated)
     private var fetchGeneration: Int = 0
     private var lastLoadedAt: Date?
@@ -325,6 +326,7 @@ final class CalendarStore: ObservableObject {
         if let next = currentCalendar.date(byAdding: .month, value: delta, to: displayedMonth) {
             displayedMonth = next
             reloadAll()
+            ReminderStore.shared.reloadAll(for: next)
         }
     }
 
@@ -333,6 +335,7 @@ final class CalendarStore: ObservableObject {
         displayedMonth = now
         selectedDate = currentCalendar.startOfDay(for: now)
         reloadAll()
+        ReminderStore.shared.reloadAll(for: now)
     }
 
     func selectDate(_ date: Date) {
@@ -341,6 +344,7 @@ final class CalendarStore: ObservableObject {
         if !currentCalendar.isDate(dayStart, equalTo: displayedMonth, toGranularity: .month) {
             displayedMonth = dayStart
             reloadAll()
+            ReminderStore.shared.reloadAll(for: dayStart)
         }
     }
 

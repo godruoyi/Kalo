@@ -17,5 +17,9 @@
     <string>Kalo accesses your calendars to show your events and one-click meeting join buttons in the menu bar.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Kalo accesses your calendars to display daily schedules, event dots, and one-click video meeting join links in the menu bar.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>Kalo accesses your reminders to show due tasks alongside your daily calendar events in the menu bar.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Kalo accesses your reminders to display due tasks, overdue items, and let you check off reminders from the menu bar.</string>
 </dict>
 </plist>
