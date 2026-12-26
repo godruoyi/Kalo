@@ -86,6 +86,8 @@ enum ScreenshotGenerator {
         }()
         let store = CalendarStore.shared
         store.loadScreenshotDemoData(referenceDate: now)
+        let reminderStore = ReminderStore.shared
+        reminderStore.loadScreenshotDemoData(referenceDate: now)
         // Re-apply screenshot language after lazy singletons initialize so `L.current` stays synced.
         L.current = screenshotLang
 
@@ -94,38 +96,80 @@ enum ScreenshotGenerator {
         HolidayStore.shared.refresh(years: [referenceYear, referenceYear + 1])
         RunLoop.main.run(until: Date().addingTimeInterval(2.5))
 
-        // 1. Menu Bar & Popover (Dark)
+        // 1. Menu Bar & Popover — Calendar, World Holidays & World Clocks (Dark)
         // Measure live PopoverView height so dynamic rows (holiday strip, lunar dates, world clocks)
         // never overflow the canvas and push the top menu bar off-screen.
-        let measuredPopoverHeight = measureHeight(
-            of: PopoverView(
-                settings: settings,
-                store: store,
-                onOpenSettings: {},
-                onClosePopover: {},
-                onQuit: {},
-                fixedNow: now
-            ),
-            width: Design.popoverWidth
-        )
         let menuBarHeight: CGFloat = 36
         let bottomWallpaperMargin: CGFloat = 18
-        let popoverCanvasHeight = max(
-            730,
-            ceil(
-                menuBarHeight
-                    + PopoverChromeMetrics.menuBarGap
-                    + measuredPopoverHeight
-                    + PopoverChromeMetrics.shadowPadding
-                    + bottomWallpaperMargin
+
+        func popoverCanvasHeight(for popover: PopoverView) -> CGFloat {
+            let measured = measureHeight(of: popover, width: Design.popoverWidth)
+            return max(
+                730,
+                ceil(
+                    menuBarHeight
+                        + PopoverChromeMetrics.menuBarGap
+                        + measured
+                        + PopoverChromeMetrics.shadowPadding
+                        + bottomWallpaperMargin
+                )
             )
+        }
+
+        let heroPopover = PopoverView(
+            settings: settings,
+            store: store,
+            reminderStore: reminderStore,
+            onOpenSettings: {},
+            onClosePopover: {},
+            onQuit: {},
+            fixedNow: now
         )
-        let popoverScene = PopoverScreenshotScene(settings: settings, store: store, now: now, wallpaper: wallpaper)
-        guard render(view: popoverScene, size: CGSize(width: 640, height: popoverCanvasHeight), to: dir.appendingPathComponent("popover-dark.png")) else {
+        let popoverScene = PopoverScreenshotScene(
+            settings: settings,
+            store: store,
+            reminderStore: reminderStore,
+            now: now,
+            wallpaper: wallpaper
+        )
+        guard render(
+            view: popoverScene,
+            size: CGSize(width: 640, height: popoverCanvasHeight(for: heroPopover)),
+            to: dir.appendingPathComponent("popover-dark.png")
+        ) else {
             return false
         }
 
-        // 2. Floating Pre-Meeting Alert Card (Dark)
+        // 2. Popover with Apple Reminders Merged Timeline & Calendar Rings (Dark)
+        settings.showRemindersInPopover = true
+        settings.remindersLayout = .merged
+        settings.showOverdueRemindersOnToday = true
+        settings.showReminderIndicatorsInCalendar = true
+        let remindersPopover = PopoverView(
+            settings: settings,
+            store: store,
+            reminderStore: reminderStore,
+            onOpenSettings: {},
+            onClosePopover: {},
+            onQuit: {},
+            fixedNow: now
+        )
+        let remindersPopoverScene = PopoverScreenshotScene(
+            settings: settings,
+            store: store,
+            reminderStore: reminderStore,
+            now: now,
+            wallpaper: wallpaper
+        )
+        guard render(
+            view: remindersPopoverScene,
+            size: CGSize(width: 640, height: popoverCanvasHeight(for: remindersPopover)),
+            to: dir.appendingPathComponent("popover-reminders-dark.png")
+        ) else {
+            return false
+        }
+
+        // 3. Floating Pre-Meeting Alert Card (Dark)
         let alertEvent = CalendarEventItem(
             id: "alert-demo",
             eventIdentifier: "alert-demo",
@@ -149,40 +193,28 @@ enum ScreenshotGenerator {
             return false
         }
 
-        // 3. Settings — Menu Bar Tab (Dark)
-        let menuBarSettingsScene = SettingsScreenshotScene(
-            settings: settings,
-            store: store,
-            tab: .menuBar,
-            wallpaper: wallpaper
-        )
-        guard render(view: menuBarSettingsScene, size: CGSize(width: 860, height: 650), to: dir.appendingPathComponent("settings-menubar-dark.png")) else {
-            return false
+        // 4. Settings — Menu Bar Tab (Dark)
+        let settingsTabs: [(SettingsTab, String)] = [
+            (.menuBar, "settings-menubar-dark.png"),
+            (.calendar, "settings-calendar-dark.png"),
+            (.holidays, "settings-holidays-dark.png"),
+            (.reminders, "settings-reminders-dark.png"),
+            (.worldClocks, "settings-worldclocks-dark.png"),
+        ]
+        for (tab, filename) in settingsTabs {
+            let scene = SettingsScreenshotScene(
+                settings: settings,
+                store: store,
+                reminderStore: reminderStore,
+                tab: tab,
+                wallpaper: wallpaper
+            )
+            guard render(view: scene, size: CGSize(width: 860, height: 650), to: dir.appendingPathComponent(filename)) else {
+                return false
+            }
         }
 
-        // 4. Settings — Calendar & Meeting Reminders Tab (Dark)
-        let calendarSettingsScene = SettingsScreenshotScene(
-            settings: settings,
-            store: store,
-            tab: .calendar,
-            wallpaper: wallpaper
-        )
-        guard render(view: calendarSettingsScene, size: CGSize(width: 860, height: 650), to: dir.appendingPathComponent("settings-calendar-dark.png")) else {
-            return false
-        }
-
-        // 5. Settings — World Holidays Tab (Dark)
-        let holidaysSettingsScene = SettingsScreenshotScene(
-            settings: settings,
-            store: store,
-            tab: .holidays,
-            wallpaper: wallpaper
-        )
-        guard render(view: holidaysSettingsScene, size: CGSize(width: 860, height: 650), to: dir.appendingPathComponent("settings-holidays-dark.png")) else {
-            return false
-        }
-
-        print("✓ Generated 5 Dark-mode screenshots in \(dir.path)")
+        print("✓ Generated \(3 + settingsTabs.count) Dark-mode screenshots in \(dir.path)")
         return true
     }
 
@@ -359,6 +391,7 @@ private struct SeamlessMenuBarStrip: View {
 private struct PopoverScreenshotScene: View {
     let settings: Settings
     let store: CalendarStore
+    let reminderStore: ReminderStore
     let now: Date
     let wallpaper: NSImage?
 
@@ -376,6 +409,7 @@ private struct PopoverScreenshotScene: View {
                         PopoverView(
                             settings: settings,
                             store: store,
+                            reminderStore: reminderStore,
                             onOpenSettings: {},
                             onClosePopover: {},
                             onQuit: {},
@@ -438,6 +472,7 @@ private struct AlertScreenshotScene: View {
 private struct SettingsScreenshotScene: View {
     let settings: Settings
     let store: CalendarStore
+    let reminderStore: ReminderStore
     let tab: SettingsTab
     let wallpaper: NSImage?
 
@@ -446,7 +481,12 @@ private struct SettingsScreenshotScene: View {
             WallpaperBackdrop(wallpaper: wallpaper)
 
             ZStack(alignment: .topLeading) {
-                SettingsView(settings: settings, store: store, initialTab: tab)
+                SettingsView(
+                    settings: settings,
+                    store: store,
+                    reminderStore: reminderStore,
+                    initialTab: tab
+                )
                     .frame(width: Design.settingsWidth, height: Design.settingsHeight)
                     .background(Color(hex: 0x1E1E1F))
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
