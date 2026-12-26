@@ -123,6 +123,7 @@ enum Design {
     )
 
     static let festivalRed = dynamic("kaloFestivalRed", light: 0xBE2222, dark: 0xF57B7B)
+    static let secondaryHolidayTint = dynamic("kaloSecondaryHolidayTint", light: 0x5B46B8, dark: 0xA99BFF)
     static let workdayOrange = dynamic("kaloWorkdayOrange", light: 0xA84B08, dark: 0xE59A42)
     static let solarTermGreen = dynamic("kaloSolarTermGreen", light: 0x1F7A4C, dark: 0x47B881)
     /// Solid green background that carries white text (Now capsule, green Join buttons).

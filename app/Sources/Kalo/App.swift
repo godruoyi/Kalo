@@ -73,7 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         CalendarStore.shared.reloadAll()
         ReminderStore.shared.reloadAll()
-        HolidayStore.shared.refreshIfNeeded(calendar: Settings.shared.effectiveCalendar)
+        if Settings.shared.holidayRegions.contains(.cn) {
+            HolidayStore.shared.refreshIfNeeded(calendar: Settings.shared.effectiveCalendar)
+        }
         MeetingReminderManager.shared.configureNotificationsIfAvailable()
         if Settings.shared.remindersEnabled && Settings.shared.reminderStyle != .floatingCard {
             MeetingReminderManager.shared.requestNotificationPermissionIfNeeded()
@@ -207,6 +209,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.updateStatusItem()
+            }
+            .store(in: &cancellables)
+
+        Settings.shared.$holidayRegions
+            .receive(on: RunLoop.main)
+            .sink { regions in
+                if regions.contains(.cn) {
+                    HolidayStore.shared.refreshIfNeeded(calendar: Settings.shared.effectiveCalendar)
+                }
             }
             .store(in: &cancellables)
 

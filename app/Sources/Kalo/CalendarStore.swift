@@ -47,7 +47,9 @@ struct CalendarDayCell: Identifiable, Equatable {
     let isWeekend: Bool
     let lunarDate: LunarDate?
     let label: CalendarDayLabel?
+    let extraHolidayCount: Int
     let badge: CalendarDayBadge?
+    let tooltip: String?
 
     var id: TimeInterval { date.timeIntervalSince1970 }
 }
@@ -109,7 +111,9 @@ enum CalendarGridBuilder {
                     isWeekend: isWeekend,
                     lunarDate: annotation.lunar,
                     label: annotation.label,
-                    badge: annotation.badge
+                    extraHolidayCount: annotation.extraHolidayCount,
+                    badge: annotation.badge,
+                    tooltip: annotation.tooltip
                 ))
                 cursor = calendar.date(byAdding: .day, value: 1, to: cursor) ?? cursor.addingTimeInterval(86400)
             }

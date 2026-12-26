@@ -37,6 +37,59 @@ enum HolidayData {
             dict[day.date] = day
         }
     }
+
+    /// Maps Mainland China holiday-cn JSON names to canonical IDs for cross-region deduplication.
+    static func canonicalID(forChineseName name: String) -> String {
+        switch name {
+        case "元旦": return "new_year"
+        case "春节": return "lunar_new_year"
+        case "清明节": return "qingming"
+        case "劳动节": return "labour_day"
+        case "端午节": return "dragon_boat"
+        case "中秋节": return "mid_autumn"
+        case "国庆节": return "cn_national_day"
+        default: return "cn_\(name)"
+        }
+    }
+
+    /// Translates Mainland China holiday-cn JSON names to the active UI language.
+    static func localizedName(forChineseName name: String, language: String) -> String {
+        guard language != "zh-Hans" else { return name }
+        switch name {
+        case "元旦": return "New Year's Day"
+        case "春节": return "Spring Festival"
+        case "清明节": return "Qingming Festival"
+        case "劳动节": return "Labor Day"
+        case "端午节": return "Dragon Boat Festival"
+        case "中秋节": return "Mid-Autumn Festival"
+        case "国庆节": return "National Day"
+        default: return name
+        }
+    }
+
+    /// Compact grid label for Mainland China holiday-cn JSON names.
+    static func localizedShortName(forChineseName name: String, language: String) -> String {
+        if language == "zh-Hans" {
+            switch name {
+            case "清明节": return "清明"
+            case "劳动节": return "劳动节"
+            case "端午节": return "端午"
+            case "中秋节": return "中秋"
+            case "国庆节": return "国庆"
+            default: return name
+            }
+        }
+        switch name {
+        case "元旦": return "New Year"
+        case "春节": return "Lunar NY"
+        case "清明节": return "Qingming"
+        case "劳动节": return "Labor Day"
+        case "端午节": return "Dragon B"
+        case "中秋节": return "Mid-Aut"
+        case "国庆节": return "National"
+        default: return name
+        }
+    }
 }
 
 /// Mainland China statutory holiday store.

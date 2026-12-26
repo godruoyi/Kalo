@@ -82,6 +82,14 @@ Always run `make test` after modifying code, localization keys, or `Info.plist` 
 - `make entitlements` (`app/scripts/check-entitlements.sh`): verifies every protected usage description in `Info.plist` has its matching key set to `true` in `Kalo.entitlements`.
 - `make selftest`: compiles with `-DKALO_DEV` and runs `SelfTest.run()`.
 
+### Documentation Screenshots (`make screenshots` / `Screenshots.swift`)
+
+When modifying `PopoverView` height (e.g., adding banners, holiday strips, extra rows, or lunar labels) or updating `Screenshots.swift`:
+
+- **Never hardcode a fixed popover canvas height that can be exceeded by live content.** Always derive `popover-dark.png` height from `measureHeight(of: PopoverView(...))` + menu bar height + chrome shadow padding + bottom margin.
+- **Keep `render(...)` top-aligned (`alignment: .top`)** and use negative `.padding(.top, ...)` rather than `.offset(y: ...)` for `PopoverChromeView` shadow overlap. SwiftUI's default `.center` frame alignment pushes the top menu bar off-screen whenever a `VStack` exceeds the frame height.
+- Visually inspect `docs/screenshots/popover-dark.png` after `make screenshots` to verify the top menu bar strip has clean top padding and is never clipped.
+
 ---
 
 ## 5. Code Signing, Permissions & Release Pipeline

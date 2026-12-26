@@ -134,7 +134,33 @@ final class Settings: ObservableObject {
     @Published var showCalendarWeekNumbers: Bool { didSet { save(showCalendarWeekNumbers, "showCalendarWeekNumbers") } }
     @Published var showLunarCalendar: Bool { didSet { save(showLunarCalendar, "showLunarCalendar") } }
     @Published var showSolarTerms: Bool { didSet { save(showSolarTerms, "showSolarTerms") } }
-    @Published var showStatutoryHolidays: Bool { didSet { save(showStatutoryHolidays, "showStatutoryHolidays") } }
+    /// Ordered enabled holiday regions; the first region is treated as the Primary region.
+    @Published var holidayRegions: [HolidayRegion] {
+        didSet {
+            save(holidayRegions.map(\.rawValue), "holidayRegions")
+            save(!holidayRegions.isEmpty, "showStatutoryHolidays")
+        }
+    }
+    @Published var showTraditionalFestivals: Bool { didSet { save(showTraditionalFestivals, "showTraditionalFestivals") } }
+    @Published var holidayNameStyle: HolidayNameStyle { didSet { save(holidayNameStyle.rawValue, "holidayNameStyle") } }
+    @Published var customHolidays: [CustomHoliday] {
+        didSet {
+            if let data = try? JSONEncoder().encode(customHolidays) {
+                defaults.set(data, forKey: "customHolidays")
+            }
+        }
+    }
+    /// Legacy bridge kept for compatibility.
+    var showStatutoryHolidays: Bool {
+        get { !holidayRegions.isEmpty }
+        set {
+            if newValue && holidayRegions.isEmpty {
+                holidayRegions = [.cn]
+            } else if !newValue {
+                holidayRegions = []
+            }
+        }
+    }
     @Published var showAllDayEvents: Bool { didSet { save(showAllDayEvents, "showAllDayEvents") } }
     @Published var showDeclinedEvents: Bool { didSet { save(showDeclinedEvents, "showDeclinedEvents") } }
     @Published var disabledCalendarIDs: Set<String> {
@@ -219,11 +245,30 @@ final class Settings: ObservableObject {
         self.nextEventMaxLength = defaults.object(forKey: "nextEventMaxLength") as? Int ?? 20
         self.showLunarInMenuBar = defaults.object(forKey: "showLunarInMenuBar") as? Bool ?? false
 
+        let isChineseDefault = (savedLang == "zh-Hans")
         self.firstDayOfWeek = FirstDayOfWeekOption(rawValue: defaults.integer(forKey: "firstDayOfWeek")) ?? .monday
         self.showCalendarWeekNumbers = defaults.object(forKey: "showCalendarWeekNumbers") as? Bool ?? false
-        self.showLunarCalendar = defaults.object(forKey: "showLunarCalendar") as? Bool ?? true
-        self.showSolarTerms = defaults.object(forKey: "showSolarTerms") as? Bool ?? true
-        self.showStatutoryHolidays = defaults.object(forKey: "showStatutoryHolidays") as? Bool ?? true
+        self.showLunarCalendar = defaults.object(forKey: "showLunarCalendar") as? Bool ?? isChineseDefault
+        self.showSolarTerms = defaults.object(forKey: "showSolarTerms") as? Bool ?? isChineseDefault
+
+        if let savedRegions = defaults.stringArray(forKey: "holidayRegions") {
+            self.holidayRegions = savedRegions.compactMap { HolidayRegion(rawValue: $0) }
+        } else if let legacyStatutory = defaults.object(forKey: "showStatutoryHolidays") as? Bool {
+            self.holidayRegions = legacyStatutory ? [.cn] : []
+        } else if let inferred = HolidayRegion.fromLocale(.current) {
+            self.holidayRegions = [inferred]
+        } else {
+            self.holidayRegions = isChineseDefault ? [.cn] : [.us]
+        }
+        self.showTraditionalFestivals = defaults.object(forKey: "showTraditionalFestivals") as? Bool ?? true
+        self.holidayNameStyle = HolidayNameStyle(rawValue: defaults.string(forKey: "holidayNameStyle") ?? "") ?? .native
+        if let customData = defaults.data(forKey: "customHolidays"),
+           let decodedCustom = try? JSONDecoder().decode([CustomHoliday].self, from: customData)
+        {
+            self.customHolidays = decodedCustom
+        } else {
+            self.customHolidays = []
+        }
         self.showAllDayEvents = defaults.object(forKey: "showAllDayEvents") as? Bool ?? true
         self.showDeclinedEvents = defaults.object(forKey: "showDeclinedEvents") as? Bool ?? false
         self.disabledCalendarIDs = Set(defaults.stringArray(forKey: "disabledCalendarIDs") ?? [])
@@ -303,9 +348,21 @@ final class Settings: ObservableObject {
         CalendarAnnotationOptions(
             showLunarCalendar: showLunarCalendar,
             showSolarTerms: showSolarTerms,
-            showStatutoryHolidays: showStatutoryHolidays,
-            holidaysByDate: holidaysByDate
+            holidayRegions: holidayRegions,
+            showTraditionalFestivals: showTraditionalFestivals,
+            holidaysByDate: holidaysByDate,
+            customHolidays: customHolidays,
+            language: uiLanguage,
+            holidayNameStyle: holidayNameStyle
         )
+    }
+
+    func moveHolidayRegion(at index: Int, by delta: Int) {
+        let target = index + delta
+        guard holidayRegions.indices.contains(index),
+              holidayRegions.indices.contains(target)
+        else { return }
+        holidayRegions.swapAt(index, target)
     }
 
     func applyPreset(_ preset: MenuBarPreset) {

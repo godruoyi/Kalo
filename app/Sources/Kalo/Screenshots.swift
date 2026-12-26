@@ -38,7 +38,8 @@ enum ScreenshotGenerator {
         defer { ephemeralDefaults.removePersistentDomain(forName: suiteName) }
 
         let settings = Settings(defaults: ephemeralDefaults)
-        settings.uiLanguage = "en"
+        let screenshotLang = ProcessInfo.processInfo.environment["KALO_SCREENSHOT_LANG"] ?? "en"
+        settings.uiLanguage = screenshotLang
         settings.appearance = .dark
         settings.iconStyle = .none
         settings.showDate = true
@@ -49,10 +50,13 @@ enum ScreenshotGenerator {
         settings.showSeconds = false
         settings.showNextEventInMenuBar = false
         settings.showCalendarWeekNumbers = false
-        if ProcessInfo.processInfo.environment["KALO_SCREENSHOT_HIDE_LUNAR"] == "1" {
-            settings.showLunarCalendar = false
-        }
+        settings.holidayRegions = [.cn, .us, .jp]
+        settings.showTraditionalFestivals = true
+        let hideLunar = ProcessInfo.processInfo.environment["KALO_SCREENSHOT_HIDE_LUNAR"] == "1"
+        settings.showLunarCalendar = !hideLunar
+        settings.showSolarTerms = !hideLunar
         settings.showWorldClocks = true
+        settings.showRemindersInPopover = false
         settings.useSampleEvents = false
         settings.remindersEnabled = true
         settings.reminderStyle = .floatingCard
@@ -72,12 +76,18 @@ enum ScreenshotGenerator {
                 f.locale = Locale(identifier: "en_US_POSIX")
                 f.timeZone = .current
                 f.dateFormat = "yyyy-MM-dd"
-                if let date = f.date(from: raw) { return date }
+                if let date = f.date(from: raw) {
+                    return Calendar(identifier: .gregorian).date(bySettingHour: 10, minute: 30, second: 0, of: date) ?? date
+                }
             }
-            return Date()
+            var comps = DateComponents(year: 2027, month: 1, day: 1, hour: 10, minute: 30, second: 0)
+            comps.timeZone = .current
+            return Calendar(identifier: .gregorian).date(from: comps) ?? Date()
         }()
         let store = CalendarStore.shared
         store.loadScreenshotDemoData(referenceDate: now)
+        // Re-apply screenshot language after lazy singletons initialize so `L.current` stays synced.
+        L.current = screenshotLang
 
         // Give the holiday feed a brief chance to load so screenshots can show statutory holidays.
         let referenceYear = Calendar(identifier: .gregorian).component(.year, from: now)
@@ -85,8 +95,33 @@ enum ScreenshotGenerator {
         RunLoop.main.run(until: Date().addingTimeInterval(2.5))
 
         // 1. Menu Bar & Popover (Dark)
+        // Measure live PopoverView height so dynamic rows (holiday strip, lunar dates, world clocks)
+        // never overflow the canvas and push the top menu bar off-screen.
+        let measuredPopoverHeight = measureHeight(
+            of: PopoverView(
+                settings: settings,
+                store: store,
+                onOpenSettings: {},
+                onClosePopover: {},
+                onQuit: {},
+                fixedNow: now
+            ),
+            width: Design.popoverWidth
+        )
+        let menuBarHeight: CGFloat = 36
+        let bottomWallpaperMargin: CGFloat = 18
+        let popoverCanvasHeight = max(
+            730,
+            ceil(
+                menuBarHeight
+                    + PopoverChromeMetrics.menuBarGap
+                    + measuredPopoverHeight
+                    + PopoverChromeMetrics.shadowPadding
+                    + bottomWallpaperMargin
+            )
+        )
         let popoverScene = PopoverScreenshotScene(settings: settings, store: store, now: now, wallpaper: wallpaper)
-        guard render(view: popoverScene, size: CGSize(width: 640, height: 730), to: dir.appendingPathComponent("popover-dark.png")) else {
+        guard render(view: popoverScene, size: CGSize(width: 640, height: popoverCanvasHeight), to: dir.appendingPathComponent("popover-dark.png")) else {
             return false
         }
 
@@ -136,7 +171,18 @@ enum ScreenshotGenerator {
             return false
         }
 
-        print("✓ Generated 4 Dark-mode screenshots in \(dir.path)")
+        // 5. Settings — World Holidays Tab (Dark)
+        let holidaysSettingsScene = SettingsScreenshotScene(
+            settings: settings,
+            store: store,
+            tab: .holidays,
+            wallpaper: wallpaper
+        )
+        guard render(view: holidaysSettingsScene, size: CGSize(width: 860, height: 650), to: dir.appendingPathComponent("settings-holidays-dark.png")) else {
+            return false
+        }
+
+        print("✓ Generated 5 Dark-mode screenshots in \(dir.path)")
         return true
     }
 
@@ -146,10 +192,26 @@ enum ScreenshotGenerator {
         override var canBecomeKey: Bool { true }
     }
 
+    private static func measureHeight<V: View>(of view: V, width: CGFloat) -> CGFloat {
+        let dark = NSAppearance(named: .darkAqua)
+        let constrained = view
+            .frame(width: width)
+            .fixedSize(horizontal: false, vertical: true)
+            .preferredColorScheme(.dark)
+            .environment(\.controlActiveState, .key)
+        let hosting = NSHostingView(rootView: constrained)
+        hosting.appearance = dark
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2000)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        hosting.layoutSubtreeIfNeeded()
+        return hosting.fittingSize.height
+    }
+
     private static func render<V: View>(view: V, size: CGSize, to url: URL, scale: CGFloat = 2.0) -> Bool {
         let dark = NSAppearance(named: .darkAqua)
         let framed = view
-            .frame(width: size.width, height: size.height)
+            .frame(width: size.width, height: size.height, alignment: .top)
             .preferredColorScheme(.dark)
             .environment(\.controlActiveState, .key)
 
@@ -316,16 +378,18 @@ private struct PopoverScreenshotScene: View {
                             store: store,
                             onOpenSettings: {},
                             onClosePopover: {},
-                            onQuit: {}
+                            onQuit: {},
+                            fixedNow: now
                         )
                     )
                 )
-                .offset(y: -(PopoverChromeMetrics.shadowPadding - PopoverChromeMetrics.menuBarGap))
+                .padding(.top, -(PopoverChromeMetrics.shadowPadding - PopoverChromeMetrics.menuBarGap))
                 .frame(
                     width: Design.popoverWidth + PopoverChromeMetrics.shadowPadding * 2,
                     alignment: .trailing
                 )
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }

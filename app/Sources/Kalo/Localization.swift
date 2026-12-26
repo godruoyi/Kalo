@@ -13,8 +13,12 @@ enum L {
     ]
 
     static func t(_ en: String) -> String {
-        guard current != "en" else { return en }
-        return tables[current]?[en] ?? en
+        t(en, language: current)
+    }
+
+    static func t(_ en: String, language: String) -> String {
+        guard language != "en" else { return en }
+        return tables[language]?[en] ?? en
     }
 
     static func f(_ en: String, _ args: CVarArg...) -> String {

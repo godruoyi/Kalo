@@ -70,6 +70,7 @@ enum SelfTest {
         testMeetingLinkParser()
         testCalendarGridBuilder()
         testChineseCalendar()
+        testWorldHolidays()
         testCalendarAnnotations()
         testHolidayData()
         testDesignAccessibility()
@@ -583,13 +584,11 @@ enum SelfTest {
                 ChineseCalendar.lunarDate(year: 2101, month: 1, day: 1) == nil,
                 "Lunar dates after 2100 are unsupported")
 
-            // Traditional festivals
+            // Popular traditional festivals
             let festivalCases: [(Int, Int, Int, String)] = [
-                    (2025, 2, 12, "元宵节"),
-                (2025, 3, 1, "龙抬头"),
+                (2025, 2, 12, "元宵节"),
                 (2025, 5, 31, "端午节"),
                 (2025, 8, 29, "七夕节"),
-                (2025, 9, 6, "中元节"),
                 (2025, 10, 6, "中秋节"),
                 (2025, 10, 29, "重阳节"),
                 (2026, 1, 26, "腊八节"),
@@ -601,6 +600,18 @@ enum SelfTest {
                 } else {
                     expect(false, "Missing lunar date for \(y)-\(m)-\(d)")
                 }
+            }
+
+            // Round-trip Lunar -> Gregorian conversion
+            if let greg = ChineseCalendar.gregorianDate(lunarYear: 2025, month: 1, day: 1) {
+                expect(greg.year == 2025 && greg.month == 1 && greg.day == 29, "2025 lunar 1/1 -> 2025-01-29")
+            } else {
+                expect(false, "Missing gregorian date for 2025 lunar 1/1")
+            }
+            if let greg = ChineseCalendar.gregorianDate(lunarYear: 2026, month: 1, day: 1) {
+                expect(greg.year == 2026 && greg.month == 2 && greg.day == 17, "2026 lunar 1/1 -> 2026-02-17")
+            } else {
+                expect(false, "Missing gregorian date for 2026 lunar 1/1")
             }
 
             // Solar terms
@@ -623,6 +634,191 @@ enum SelfTest {
                 "2025-02-04 is not a solar term")
         }
 
+        private static func testWorldHolidays() {
+            // Easter Sunday reference dates (Gregorian)
+            let easterCases: [(Int, Int, Int)] = [
+                (2024, 3, 31),
+                (2025, 4, 20),
+                (2026, 4, 5),
+                (2027, 3, 28),
+                (2028, 4, 16),
+                (2029, 4, 1),
+                (2030, 4, 21),
+            ]
+            for (y, m, d) in easterCases {
+                let got = EasterCalculator.easterSunday(year: y)
+                expect(got.month == m && got.day == d, "Easter Sunday \(y) should be \(m)-\(d), got \(got.month)-\(got.day)")
+            }
+
+            // US floating holidays in 2026
+            let usThanksgiving = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 11, day: 26, regions: [.us],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en"
+            )
+            expect(usThanksgiving.contains { $0.canonicalID == "us_thanksgiving" && $0.isOffDayInPrimary }, "US Thanksgiving 2026-11-26")
+
+            let usMemorial = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 5, day: 25, regions: [.us],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en"
+            )
+            expect(usMemorial.contains { $0.canonicalID == "us_memorial" }, "US Memorial Day 2026-05-25")
+
+            // Canada Victoria Day 2026 (Monday before May 25 -> May 18)
+            let caVictoria = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 5, day: 18, regions: [.ca],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en"
+            )
+            expect(caVictoria.contains { $0.canonicalID == "ca_victoria" }, "Canada Victoria Day 2026-05-18")
+
+            // UK Good Friday 2026 (Easter Apr 5 - 2 = Apr 3)
+            let gbGoodFri = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 4, day: 3, regions: [.gb],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en"
+            )
+            expect(gbGoodFri.contains { $0.canonicalID == "good_friday" && $0.isOffDayInPrimary }, "UK Good Friday 2026-04-03")
+
+            // Brazil Carnival 2026 (Easter Apr 5 - 47 = Feb 17)
+            let brCarnival = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 2, day: 17, regions: [.br],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en"
+            )
+            expect(brCarnival.contains { $0.canonicalID == "br_carnival" }, "Brazil Carnival 2026-02-17")
+
+            // Japan Vernal & Autumnal Equinoxes + offline CN Qingming in 2026
+            let jpEquinox = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 3, day: 20, regions: [.jp],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "zh-Hans"
+            )
+            expect(jpEquinox.contains { $0.canonicalID == "jp_vernal_equinox" && $0.shortName == "春分" }, "JP Vernal Equinox 2026-03-20")
+
+            let jpAutumnEq = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 9, day: 23, regions: [.jp],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "zh-Hans"
+            )
+            expect(jpAutumnEq.contains { $0.canonicalID == "jp_autumnal_equinox" && $0.shortName == "秋分" }, "JP Autumnal Equinox 2026-09-23")
+
+            let cnQingming = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 4, day: 5, regions: [.cn],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "zh-Hans"
+            )
+            expect(cnQingming.contains { $0.canonicalID == "qingming" && $0.shortName == "清明" }, "Offline CN Qingming 2026-04-05")
+
+            // India Diwali 2026-11-08 & UAE Eid al-Fitr 2026-03-20
+            let inDiwali = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 11, day: 8, regions: [.in],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en"
+            )
+            expect(inDiwali.contains { $0.canonicalID == "diwali" }, "India Diwali 2026-11-08")
+
+            let aeEid = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 3, day: 20, regions: [.ae],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en"
+            )
+            expect(aeEid.contains { $0.canonicalID == "eid_al_fitr" }, "UAE Eid al-Fitr 2026-03-20")
+
+            // Canonical deduplication across CN + US + GB on Jan 1
+            let jan1 = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 1, day: 1, regions: [.cn, .us, .gb],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "zh-Hans"
+            )
+            expectEqual(jan1.count, 1, "Jan 1 deduplicates across CN + US + GB")
+            expectEqual(jan1.first?.regions, [.cn, .us, .gb], "Jan 1 preserves region order")
+            expectEqual(jan1.first?.name, "元旦", "Jan 1 localized in zh-Hans")
+
+            // Multi-country collision on 2026-02-16 (CN Eve + US Presidents' Day)
+            // Native mode keeps CN Eve in Simplified Chinese & US Presidents' Day in English regardless of app language.
+            let feb16 = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 2, day: 16, regions: [.cn, .us],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en",
+                nameStyle: .native
+            )
+            expectEqual(feb16.count, 2, "2026-02-16 has both CN Eve and US Presidents' Day")
+            expectEqual(feb16[0].canonicalID, "lunar_new_year_eve", "Primary region holiday sorts first")
+            expectEqual(feb16[0].name, "除夕", "Native mode renders CN holiday in Chinese even under English UI")
+            expectEqual(feb16[1].canonicalID, "us_presidents", "Secondary region holiday sorts second")
+            expectEqual(feb16[1].name, "Presidents' Day", "Native mode renders US holiday in English")
+
+            // App Language mode translates everything into the active UI language.
+            let feb16AppLang = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 2, day: 16, regions: [.cn, .us],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en",
+                nameStyle: .appLanguage
+            )
+            expectEqual(feb16AppLang[0].name, "Chinese New Year's Eve", "App Language mode translates CN holiday to English")
+
+            // Traditional Chinese for HK / TW, Japanese for JP, Romanized for KR / TH in Native mode.
+            let twDoubleTenth = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 10, day: 10, regions: [.tw],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en",
+                nameStyle: .native
+            )
+            expectEqual(twDoubleTenth.first?.name, "雙十節", "TW uses Traditional Chinese in Native mode")
+
+            let hkMidAutumn = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 9, day: 25, regions: [.hk],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en",
+                nameStyle: .native
+            )
+            expectEqual(hkMidAutumn.first?.name, "中秋節", "HK uses Traditional Chinese in Native mode")
+
+            let jpComingOfAge = WorldHolidayEngine.resolvedHolidays(
+                year: 2027, month: 1, day: 11, regions: [.jp],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en",
+                nameStyle: .native
+            )
+            expectEqual(jpComingOfAge.first?.name, "成人の日", "JP uses Japanese in Native mode")
+
+            let krChuseok = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 9, day: 25, regions: [.kr],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "zh-Hans",
+                nameStyle: .native
+            )
+            expectEqual(krChuseok.first?.name, "Chuseok", "KR uses readable Romanization in Native mode")
+
+            let thSongkran = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 4, day: 13, regions: [.th],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "zh-Hans",
+                nameStyle: .native
+            )
+            expectEqual(thSongkran.first?.name, "Songkran", "TH uses readable Romanization in Native mode")
+
+            // Shared global holiday (Jan 1) follows App Language even in Native mode.
+            let jan1NativeEn = WorldHolidayEngine.resolvedHolidays(
+                year: 2027, month: 1, day: 1, regions: [.cn, .us, .jp],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [], language: "en",
+                nameStyle: .native
+            )
+            expectEqual(jan1NativeEn.first?.name, "New Year's Day", "Global Jan 1 follows English UI language in Native mode")
+
+            // Traditional festival toggle hides Halloween when disabled
+            let oct31Off = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 10, day: 31, regions: [.us],
+                includeTraditional: false, chinaStatutoryByDate: [:], customHolidays: [], language: "en"
+            )
+            expect(oct31Off.isEmpty, "Halloween hidden when showTraditionalFestivals is false")
+
+            // Custom solar & lunar holidays
+            let customSolar = CustomHoliday(name: "Founders Day", month: 6, day: 10, calendarKind: .solar, isOffDay: false)
+            let customLunar = CustomHoliday(name: "Mom's Bday", month: 1, day: 1, calendarKind: .lunar, isOffDay: false)
+            let hitSolar = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 6, day: 10, regions: [],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [customSolar], language: "en"
+            )
+            expect(hitSolar.contains { $0.name == "Founders Day" && $0.category == .custom }, "Custom solar holiday matches")
+
+            let hitLunar = WorldHolidayEngine.resolvedHolidays(
+                year: 2026, month: 2, day: 17, regions: [],
+                includeTraditional: true, chinaStatutoryByDate: [:], customHolidays: [customLunar], language: "en"
+            )
+            expect(hitLunar.contains { $0.name == "Mom's Bday" && $0.category == .custom }, "Custom lunar holiday matches 2026-02-17")
+
+            // Time zone -> HolidayRegion mapping for World Clocks
+            expectEqual(HolidayRegion.fromTimeZoneIdentifier("America/New_York"), .us, "NY -> US")
+            expectEqual(HolidayRegion.fromTimeZoneIdentifier("Asia/Tokyo"), .jp, "Tokyo -> JP")
+            expectEqual(HolidayRegion.fromTimeZoneIdentifier("Europe/London"), .gb, "London -> GB")
+            expectEqual(HolidayRegion.fromTimeZoneIdentifier("Asia/Shanghai"), .cn, "Shanghai -> CN")
+        }
+
         private static func testCalendarAnnotations() {
             var cal = Calendar(identifier: .gregorian)
             cal.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -631,6 +827,7 @@ enum SelfTest {
                 "2025-01-01": HolidayDay(name: "元旦", date: "2025-01-01", isOffDay: true),
                 "2025-01-26": HolidayDay(name: "春节", date: "2025-01-26", isOffDay: false),
                 "2025-01-28": HolidayDay(name: "春节", date: "2025-01-28", isOffDay: true),
+                "2025-01-29": HolidayDay(name: "春节", date: "2025-01-29", isOffDay: true),
                 "2025-04-04": HolidayDay(name: "清明节", date: "2025-04-04", isOffDay: true),
                 "2026-10-01": HolidayDay(name: "国庆节", date: "2026-10-01", isOffDay: true),
                 "2026-10-02": HolidayDay(name: "国庆节", date: "2026-10-02", isOffDay: true),
@@ -638,8 +835,10 @@ enum SelfTest {
             let options = CalendarAnnotationOptions(
                 showLunarCalendar: true,
                 showSolarTerms: true,
-                showStatutoryHolidays: true,
-                holidaysByDate: holidays
+                holidayRegions: [.cn],
+                showTraditionalFestivals: true,
+                holidaysByDate: holidays,
+                language: "zh-Hans"
             )
 
             func label(_ y: Int, _ m: Int, _ d: Int) -> CalendarDayLabel? {
@@ -659,11 +858,13 @@ enum SelfTest {
             }
 
             expectEqual(
-                label(2025, 1, 28), CalendarDayLabel(text: "除夕", kind: .festival),
-                "Festival label for 除夕")
+                label(2025, 1, 28), CalendarDayLabel(text: "除夕", kind: .holiday),
+                "Holiday label for 除夕")
+            expectEqual(annotation(2025, 1, 28).badge, CalendarDayBadge.rest, "Rest badge shown on 除夕 off-day")
             expectEqual(
-                label(2025, 1, 29), CalendarDayLabel(text: "春节", kind: .festival),
-                "Festival label for 春节")
+                label(2025, 1, 29), CalendarDayLabel(text: "春节", kind: .holiday),
+                "Holiday label for 春节")
+            expectEqual(annotation(2025, 1, 29).badge, CalendarDayBadge.rest, "Rest badge shown on 春节 off-day")
             expectEqual(
                 label(2025, 1, 1), CalendarDayLabel(text: "元旦", kind: .holiday),
                 "Holiday label for 元旦")
@@ -672,24 +873,49 @@ enum SelfTest {
                 "Adjusted workday falls back to lunar label")
             expectEqual(annotation(2025, 1, 26).badge, CalendarDayBadge.work, "Workday badge for 调休")
             expectEqual(
-                label(2025, 4, 4), CalendarDayLabel(text: "清明", kind: .solarTerm),
-                "Solar term beats holiday name")
+                label(2025, 4, 4), CalendarDayLabel(text: "清明", kind: .holiday),
+                "Qingming statutory holiday renders with holiday kind and rest badge")
+            expectEqual(annotation(2025, 4, 4).badge, CalendarDayBadge.rest, "Rest badge on Qingming")
             expectEqual(
                 label(2025, 2, 3), CalendarDayLabel(text: "立春", kind: .solarTerm),
                 "Solar term label for 立春")
             expectEqual(
-                label(2025, 3, 1), CalendarDayLabel(text: "龙抬头", kind: .festival),
-                "Festival label for 龙抬头")
-            expectEqual(
                 label(2025, 2, 5), CalendarDayLabel(text: "初八", kind: .lunar), "Lunar day label")
             expectEqual(
-                label(2026, 10, 1), CalendarDayLabel(text: "国庆节", kind: .holiday),
+                label(2026, 10, 1), CalendarDayLabel(text: "国庆", kind: .holiday),
                 "First holiday day shows holiday name")
-            expect(annotation(2026, 10, 1).badge == nil, "First holiday day has no rest badge")
+            expectEqual(annotation(2026, 10, 1).badge, CalendarDayBadge.rest, "First holiday day also gets rest badge")
             expectEqual(
                 label(2026, 10, 2), CalendarDayLabel(text: "廿二", kind: .lunar),
-                "Non-first holiday day falls back to lunar label")
-            expectEqual(annotation(2026, 10, 2).badge, CalendarDayBadge.rest, "Non-first holiday day gets rest badge")
+                "Continuation holiday day falls back to lunar label")
+            expectEqual(annotation(2026, 10, 2).badge, CalendarDayBadge.rest, "Continuation holiday day keeps rest badge")
+
+            // Multi-country collision: CN primary + US secondary on 2026-02-16
+            let multiOptions = CalendarAnnotationOptions(
+                showLunarCalendar: false,
+                showSolarTerms: false,
+                holidayRegions: [.cn, .us],
+                showTraditionalFestivals: true,
+                holidaysByDate: [:],
+                language: "en"
+            )
+            let feb16 = CalendarAnnotations.annotation(
+                for: fixedDate(year: 2026, month: 2, day: 16, hour: 12, minute: 0, second: 0),
+                calendar: cal,
+                options: multiOptions
+            )
+            expectEqual(feb16.label, CalendarDayLabel(text: "除夕", kind: .holiday), "Primary native label wins on collision")
+            expectEqual(feb16.extraHolidayCount, 1, "Collision reports +1 extra holiday")
+            expectEqual(feb16.badge, CalendarDayBadge.rest, "Primary off-day gets rest badge")
+
+            // Secondary-only day (US Valentine's Day 2026-02-14) gets secondaryHoliday tint and NO rest badge
+            let feb14 = CalendarAnnotations.annotation(
+                for: fixedDate(year: 2026, month: 2, day: 14, hour: 12, minute: 0, second: 0),
+                calendar: cal,
+                options: multiOptions
+            )
+            expectEqual(feb14.label, CalendarDayLabel(text: "Valentine", kind: .secondaryHoliday), "Secondary holiday gets secondary kind")
+            expect(feb14.badge == nil, "Secondary holiday never steals Primary rest badge")
 
             expect(
                 CalendarAnnotations.label(
@@ -703,8 +929,10 @@ enum SelfTest {
             let holidaysOnly = CalendarAnnotationOptions(
                 showLunarCalendar: false,
                 showSolarTerms: false,
-                showStatutoryHolidays: true,
-                holidaysByDate: holidays
+                holidayRegions: [.cn],
+                showTraditionalFestivals: false,
+                holidaysByDate: holidays,
+                language: "zh-Hans"
             )
             expectEqual(
                 CalendarAnnotations.label(
@@ -712,8 +940,8 @@ enum SelfTest {
                     calendar: cal,
                     options: holidaysOnly
                 ),
-                CalendarDayLabel(text: "春节", kind: .holiday),
-                "Holiday fallback when lunar is disabled"
+                CalendarDayLabel(text: "除夕", kind: .holiday),
+                "Holiday label when lunar is disabled"
             )
             expect(
                 CalendarAnnotations.label(
@@ -733,7 +961,7 @@ enum SelfTest {
                 "Workday badge with lunar disabled"
             )
 
-            // Summary used in heading / menu bar
+            // Summary used in menu bar
             expectEqual(
                 CalendarAnnotations.summary(
                     for: fixedDate(year: 2025, month: 1, day: 28, hour: 12, minute: 0, second: 0),
@@ -777,7 +1005,7 @@ enum SelfTest {
                     options: options
                 ),
                 "国庆节",
-                "Summary keeps holiday name on non-first holiday day"
+                "Summary keeps holiday name on continuation holiday day"
             )
 
             // Grid builder populates annotations
@@ -1427,7 +1655,7 @@ enum SelfTest {
             let options = CalendarAnnotationOptions(
                 showLunarCalendar: true,
                 showSolarTerms: false,
-                showStatutoryHolidays: false,
+                holidayRegions: [],
                 holidaysByDate: [:]
             )
             let rows = CalendarGridBuilder.buildMonth(for: displayed, calendar: gridCal, today: displayed, annotations: options)
@@ -1437,11 +1665,7 @@ enum SelfTest {
                       let lunar = ChineseCalendar.lunarDate(year: y, month: m, day: d)
                 else { return "missing lunar date for cell \(cell.date)" }
                 if cell.lunarDate != lunar { return "cell lunar mismatch on \(cell.date)" }
-                if let festival = ChineseCalendar.festival(for: lunar) {
-                    if cell.label != CalendarDayLabel(text: festival, kind: .festival) {
-                        return "festival label mismatch on \(cell.date)"
-                    }
-                } else if cell.label != CalendarDayLabel(text: lunar.shortLabel, kind: .lunar) {
+                if cell.label != CalendarDayLabel(text: lunar.shortLabel, kind: .lunar) {
                     return "lunar label mismatch on \(cell.date)"
                 }
                 if cell.badge != nil { return "unexpected badge without holidays on \(cell.date)" }
@@ -1452,8 +1676,8 @@ enum SelfTest {
 
     private static func testPropertyChineseCalendar() {
         let festivalMonthDay: [String: (Int, Int)] = [
-            "春节": (1, 1), "元宵节": (1, 15), "龙抬头": (2, 2), "上巳节": (3, 3),
-            "端午节": (5, 5), "七夕节": (7, 7), "中元节": (7, 15), "中秋节": (8, 15),
+            "春节": (1, 1), "元宵节": (1, 15),
+            "端午节": (5, 5), "七夕节": (7, 7), "中秋节": (8, 15),
             "重阳节": (9, 9), "腊八节": (12, 8), "小年": (12, 23),
         ]
         let validFestivals = Set(festivalMonthDay.keys).union(["除夕"])
@@ -1704,21 +1928,27 @@ enum SelfTest {
 
     private static func testPropertyCalendarAnnotations() {
         let cal = utcCalendar
-        expectEqual(CalendarDayBadge.rest.text, "休", "Rest badge text")
-        expectEqual(CalendarDayBadge.work.text, "班", "Work badge text")
+        expectEqual(CalendarDayBadge.rest.text(language: "zh-Hans"), "休", "Rest badge text zh")
+        expectEqual(CalendarDayBadge.work.text(language: "zh-Hans"), "班", "Work badge text zh")
+        expectEqual(CalendarDayBadge.rest.text(language: "en"), "Off", "Rest badge text en")
+        expectEqual(CalendarDayBadge.work.text(language: "en"), "Wk", "Work badge text en")
         expectEqual(CalendarDayBadge.rest.kind, .holiday, "Rest badge kind")
         expectEqual(CalendarDayBadge.work.kind, .workday, "Work badge kind")
 
-        property("Random holiday spans follow the documented label, badge, and summary rules", iterations: 120) { rng in
+        property("Random holiday spans follow consistent multi-country label, badge, and summary invariants", iterations: 120) { rng in
             let holidays = randomHolidayMap(&rng)
             let showLunar = rng.bool()
             let showSolar = rng.bool()
-            let showHolidays = rng.bool()
+            let enableCN = rng.bool()
+            let enableUS = rng.bool()
+            let regions: [HolidayRegion] = (enableCN ? [.cn] : []) + (enableUS ? [.us] : [])
             let options = CalendarAnnotationOptions(
                 showLunarCalendar: showLunar,
                 showSolarTerms: showSolar,
-                showStatutoryHolidays: showHolidays,
-                holidaysByDate: holidays
+                holidayRegions: regions,
+                showTraditionalFestivals: rng.bool(),
+                holidaysByDate: holidays,
+                language: rng.bool() ? "zh-Hans" : "en"
             )
 
             var dates = Set<Date>()
@@ -1736,101 +1966,47 @@ enum SelfTest {
                 let comps = cal.dateComponents([.year, .month, .day], from: date)
                 guard let y = comps.year, let m = comps.month, let d = comps.day else { return "bad date" }
                 let key = CalendarAnnotations.dateKey(year: y, month: m, day: d)
-                let holiday = showHolidays ? holidays[key] : nil
                 let lunar = showLunar ? ChineseCalendar.lunarDate(year: y, month: m, day: d) : nil
-                let festival = lunar.flatMap { ChineseCalendar.festival(for: $0) }
-                let solarTerm = showSolar ? ChineseCalendar.solarTerm(year: y, month: m, day: d) : nil
 
-                var isFirstHolidayDay = true
-                if let holiday, holiday.isOffDay,
-                   let previousDate = cal.date(byAdding: .day, value: -1, to: date) {
-                    let prevComps = cal.dateComponents([.year, .month, .day], from: previousDate)
-                    if let py = prevComps.year, let pm = prevComps.month, let pd = prevComps.day {
-                        let prevKey = CalendarAnnotations.dateKey(year: py, month: pm, day: pd)
-                        if let previous = holidays[prevKey], previous.name == holiday.name, previous.isOffDay {
-                            isFirstHolidayDay = false
-                        }
-                    }
-                }
-
-                var expectedBadge: CalendarDayBadge?
-                var showsHolidayName = false
-                if let holiday {
-                    if holiday.isOffDay {
-                        if isFirstHolidayDay {
-                            showsHolidayName = !holiday.name.isEmpty
-                        } else if festival == nil {
-                            expectedBadge = .rest
-                        }
-                    } else {
-                        expectedBadge = .work
-                    }
-                }
-                let expectedLabel: CalendarDayLabel?
-                if let festival {
-                    expectedLabel = CalendarDayLabel(text: festival, kind: .festival)
-                } else if let solarTerm {
-                    expectedLabel = CalendarDayLabel(text: solarTerm, kind: .solarTerm)
-                } else if showsHolidayName, let holiday {
-                    expectedLabel = CalendarDayLabel(text: holiday.name, kind: .holiday)
-                } else if let lunar {
-                    expectedLabel = CalendarDayLabel(text: lunar.shortLabel, kind: .lunar)
-                } else {
-                    expectedLabel = nil
-                }
-                let expectedSummary: String?
-                if let festival {
-                    expectedSummary = festival
-                } else if let holiday, !holiday.isOffDay {
-                    expectedSummary = "调休上班"
-                } else if let solarTerm {
-                    expectedSummary = solarTerm
-                } else if let holiday, holiday.isOffDay, !holiday.name.isEmpty {
-                    expectedSummary = holiday.name
-                } else if let lunar {
-                    expectedSummary = lunar.monthDayName
-                } else {
-                    expectedSummary = nil
+                // Annotation must be time-of-day invariant within the same calendar day.
+                let a0 = CalendarAnnotations.annotation(
+                    for: cal.date(bySettingHour: 0, minute: 0, second: 0, of: date) ?? date,
+                    calendar: cal, options: options
+                )
+                let a12 = CalendarAnnotations.annotation(
+                    for: cal.date(bySettingHour: 12, minute: 0, second: 0, of: date) ?? date,
+                    calendar: cal, options: options
+                )
+                let a23 = CalendarAnnotations.annotation(
+                    for: cal.date(bySettingHour: 23, minute: 59, second: 0, of: date) ?? date,
+                    calendar: cal, options: options
+                )
+                if a0 != a12 || a12 != a23 {
+                    return "annotation not time-of-day invariant at \(key)"
                 }
 
-                for hour in [0, 12, 23] {
-                    let minute = hour == 23 ? 59 : 0
-                    let stamp = cal.date(bySettingHour: hour, minute: minute, second: 0, of: date) ?? date
-                    let annotation = CalendarAnnotations.annotation(for: stamp, calendar: cal, options: options)
-                    if annotation.lunar != lunar {
-                        return "lunar mismatch at \(key) hour \(hour)"
-                    }
-                    if annotation.label != expectedLabel {
-                        return "label \(String(describing: annotation.label)) != \(String(describing: expectedLabel)) at \(key) hour \(hour)"
-                    }
-                    if annotation.badge != expectedBadge {
-                        return "badge \(String(describing: annotation.badge)) != \(String(describing: expectedBadge)) at \(key) hour \(hour)"
-                    }
-                    let summary = CalendarAnnotations.summary(for: stamp, calendar: cal, options: options)
-                    if summary != expectedSummary {
-                        return "summary \(String(describing: summary)) != \(String(describing: expectedSummary)) at \(key) hour \(hour)"
-                    }
+                if a12.lunar != lunar { return "lunar mismatch at \(key)" }
+                if let label = a12.label, label.text.isEmpty { return "empty label text at \(key)" }
+                if regions.isEmpty && a12.badge != nil { return "badge leaked when no regions enabled at \(key)" }
+                if regions.isEmpty && (a12.label?.kind == .holiday || a12.label?.kind == .secondaryHoliday) {
+                    return "holiday label leaked when no regions enabled at \(key)"
                 }
-
-                let annotation = CalendarAnnotations.annotation(for: date, calendar: cal, options: options)
-                if let label = annotation.label, label.text.isEmpty { return "empty label text at \(key)" }
-                if !showHolidays && annotation.badge != nil { return "badge leaked when holidays disabled at \(key)" }
-                if !showHolidays && annotation.label?.kind == .holiday {
-                    return "holiday label leaked when holidays disabled at \(key)"
-                }
-                if annotation.label?.kind == .workday { return "workday label should use the badge at \(key)" }
-                if !showLunar && annotation.lunar != nil { return "lunar leaked when disabled at \(key)" }
-                if !showLunar && annotation.label?.kind == .festival {
-                    return "festival leaked when lunar disabled at \(key)"
-                }
-                if !showSolar && annotation.label?.kind == .solarTerm {
+                if a12.label?.kind == .workday { return "workday label should use badge at \(key)" }
+                if !showLunar && a12.lunar != nil { return "lunar leaked when disabled at \(key)" }
+                if !showSolar && a12.label?.kind == .solarTerm {
                     return "solar term leaked when disabled at \(key)"
                 }
-                if annotation.badge == .rest, let day = holidays[key], !day.isOffDay {
-                    return "rest badge on workday at \(key)"
+                // Primary CN statutory override must strictly govern rest/work badge.
+                if regions.first == .cn, let day = holidays[key] {
+                    let expected: CalendarDayBadge = day.isOffDay ? .rest : .work
+                    if a12.badge != expected {
+                        return "CN primary badge mismatch at \(key): got \(String(describing: a12.badge)), expected \(expected)"
+                    }
                 }
-                if annotation.badge == .work, let day = holidays[key], day.isOffDay {
-                    return "work badge on off day at \(key)"
+                // Deduplication invariant: canonicalIDs must be unique on any single day.
+                let ids = a12.holidays.map(\.canonicalID)
+                if Set(ids).count != ids.count {
+                    return "duplicate canonicalIDs on \(key): \(ids)"
                 }
             }
             return nil

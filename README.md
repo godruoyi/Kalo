@@ -17,8 +17,12 @@ Check your month, see today's schedule, track world clocks, and jump straight in
 ### Calendar & World Clocks in One Click
 Open a compact 6-row month view with optional week numbers, color-coded event dots synced directly from your macOS calendars (iCloud, Google, Exchange), today's agenda with one-click **Join** buttons, and live world clocks at the bottom.
 
-### Lunar Calendar & Mainland China Holidays
-The month grid overlays Chinese lunar dates, traditional festivals, the 24 solar terms, and mainland China statutory holidays — including adjusted workdays. Holiday data syncs automatically, so there is nothing to configure or update manually, and each layer can be toggled independently in Settings.
+### World Holidays & Lunar Calendar
+Track public holidays and popular traditional festivals across 19 representative countries and regions — mix multiple regions at once (e.g. China, United States, Japan) with Primary/Secondary priority, automatic deduplication, a selected-day holiday strip, World Clock holiday indicators, and custom annual dates. Optional Chinese lunar dates, 24 solar terms, and automatically synced Mainland China adjusted workdays can be toggled independently in Settings.
+
+<p align="center">
+  <img src="docs/screenshots/settings-holidays-dark.png" alt="Kalo World Holidays settings in Dark Mode" width="680" />
+</p>
 
 ### Never Miss a Call
 Before a meeting starts, Kalo gently surfaces a floating card in the corner of your screen with a live countdown, one-click **Join**, and a **Snooze 1m** button.

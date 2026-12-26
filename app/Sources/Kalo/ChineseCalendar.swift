@@ -49,6 +49,29 @@ enum ChineseCalendar {
     static let minYear = ChineseCalendarData.minYear
     static let maxYear = ChineseCalendarData.maxYear
 
+    private static let utcGregorian: Calendar = {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        return cal
+    }()
+
+    private static let baseDate: Date = utcGregorian.date(
+        from: DateComponents(year: 1900, month: 1, day: 31))!
+
+    /// Cumulative day offset from 1900-01-31 for the start of each lunar year (1900...2101).
+    /// Precomputed once so both Gregorian -> Lunar and Lunar -> Gregorian lookups are O(1) / O(log N).
+    private static let lunarYearStartOffsets: [Int] = {
+        var offsets: [Int] = []
+        offsets.reserveCapacity(maxYear - minYear + 2)
+        var acc = 0
+        for y in minYear...maxYear {
+            offsets.append(acc)
+            acc += lunarYearDays(y)
+        }
+        offsets.append(acc)
+        return offsets
+    }()
+
     // MARK: - Lunar date
 
     static func lunarDate(year: Int, month: Int, day: Int) -> LunarDate? {
@@ -57,13 +80,10 @@ enum ChineseCalendar {
             day >= 1, day <= 31
         else { return nil }
 
-        var greg = Calendar(identifier: .gregorian)
-        greg.timeZone = TimeZone(secondsFromGMT: 0)!
-        guard let date = greg.date(from: DateComponents(year: year, month: month, day: day)),
-            let base = greg.date(from: DateComponents(year: 1900, month: 1, day: 31))
+        guard let date = utcGregorian.date(from: DateComponents(year: year, month: month, day: day))
         else { return nil }
 
-        let offset = greg.dateComponents([.day], from: base, to: date).day ?? -1
+        let offset = utcGregorian.dateComponents([.day], from: baseDate, to: date).day ?? -1
         guard offset >= 0 else { return nil }
         return lunarDate(fromOffset: offset)
     }
@@ -74,17 +94,23 @@ enum ChineseCalendar {
         return lunarDate(year: y, month: m, day: d)
     }
 
-    /// Walks the embedded tables by day offset from 1900-01-31. Internal so tests can scan every day.
+    /// Walks the embedded tables by day offset from 1900-01-31 using binary search over precomputed
+    /// year offsets. Internal so tests can scan every day quickly.
     static func lunarDate(fromOffset offset: Int) -> LunarDate? {
-        var remaining = offset
-        var lunarYear = minYear
-        while lunarYear <= maxYear {
-            let days = lunarYearDays(lunarYear)
-            if remaining < days { break }
-            remaining -= days
-            lunarYear += 1
+        guard offset >= 0, offset < lunarYearStartOffsets[maxYear - minYear + 1] else { return nil }
+
+        var lo = 0
+        var hi = maxYear - minYear
+        while lo < hi {
+            let mid = (lo + hi + 1) >> 1
+            if lunarYearStartOffsets[mid] <= offset {
+                lo = mid
+            } else {
+                hi = mid - 1
+            }
         }
-        guard lunarYear <= maxYear else { return nil }
+        let lunarYear = minYear + lo
+        var remaining = offset - lunarYearStartOffsets[lo]
 
         let leap = leapMonth(lunarYear)
         for month in 1...12 {
@@ -105,6 +131,41 @@ enum ChineseCalendar {
             }
         }
         return nil
+    }
+
+    /// Converts a non-leap (or leap) Chinese lunar date back to a Gregorian `(year, month, day)`.
+    static func gregorianDate(
+        lunarYear: Int, month: Int, day: Int, isLeapMonth: Bool = false
+    ) -> (year: Int, month: Int, day: Int)? {
+        guard lunarYear >= minYear, lunarYear <= maxYear,
+            month >= 1, month <= 12,
+            day >= 1
+        else { return nil }
+
+        let leap = leapMonth(lunarYear)
+        if isLeapMonth && leap != month { return nil }
+
+        var offset = lunarYearStartOffsets[lunarYear - minYear]
+        for m in 1..<month {
+            offset += monthDays(lunarYear, month: m)
+            if leap == m {
+                offset += leapMonthDays(lunarYear)
+            }
+        }
+        if isLeapMonth {
+            offset += monthDays(lunarYear, month: month)
+            guard day <= leapMonthDays(lunarYear) else { return nil }
+        } else {
+            guard day <= monthDays(lunarYear, month: month) else { return nil }
+        }
+        offset += (day - 1)
+
+        guard let date = utcGregorian.date(byAdding: .day, value: offset, to: baseDate) else {
+            return nil
+        }
+        let comps = utcGregorian.dateComponents([.year, .month, .day], from: date)
+        guard let y = comps.year, let m = comps.month, let d = comps.day else { return nil }
+        return (y, m, d)
     }
 
     // MARK: - Lunar table helpers
@@ -158,7 +219,7 @@ enum ChineseCalendar {
         return solarTerm(year: y, month: m, day: d)
     }
 
-    // MARK: - Traditional festivals
+    // MARK: - Popular Traditional Festivals
 
     static func festival(for lunar: LunarDate) -> String? {
         if isNewYearsEve(lunar) { return "除夕" }
@@ -167,11 +228,8 @@ enum ChineseCalendar {
         switch (lunar.month, lunar.day) {
         case (1, 1): return "春节"
         case (1, 15): return "元宵节"
-        case (2, 2): return "龙抬头"
-        case (3, 3): return "上巳节"
         case (5, 5): return "端午节"
         case (7, 7): return "七夕节"
-        case (7, 15): return "中元节"
         case (8, 15): return "中秋节"
         case (9, 9): return "重阳节"
         case (12, 8): return "腊八节"

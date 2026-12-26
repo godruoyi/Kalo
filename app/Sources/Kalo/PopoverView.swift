@@ -11,16 +11,37 @@ struct PopoverView: View {
     let onOpenSettings: () -> Void
     let onClosePopover: () -> Void
     let onQuit: () -> Void
+    var fixedNow: Date? = nil
 
     @State private var expandedEventID: String?
     @State private var expandedReminderID: String?
     @State private var copiedEventID: String?
     @State private var isRemindersCollapsed: Bool = false
     @State private var isUndatedCollapsed: Bool = true
-    @State private var now: Date = Date()
+    @State private var now: Date
 
     // Popover shows minute-level times & countdowns — ticking every 15s avoids needless 1Hz SwiftUI diffs
     private let clockTimer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
+
+    @MainActor
+    init(
+        settings: Settings,
+        store: CalendarStore,
+        reminderStore: ReminderStore? = nil,
+        onOpenSettings: @escaping () -> Void,
+        onClosePopover: @escaping () -> Void,
+        onQuit: @escaping () -> Void,
+        fixedNow: Date? = nil
+    ) {
+        self.settings = settings
+        self.store = store
+        self.reminderStore = reminderStore ?? .shared
+        self.onOpenSettings = onOpenSettings
+        self.onClosePopover = onClosePopover
+        self.onQuit = onQuit
+        self.fixedNow = fixedNow
+        _now = State(initialValue: fixedNow ?? Date())
+    }
 
     private var calendar: Calendar { settings.effectiveCalendar }
     private var locale: Locale { settings.effectiveLocale }
@@ -58,14 +79,20 @@ struct PopoverView: View {
         // Surface is drawn by PopoverChromeView so the panel matches the design tokens in every appearance.
         .preferredColorScheme(settings.appearance.colorScheme)
         .onReceive(clockTimer) { tick in
-            now = tick
+            if fixedNow == nil {
+                now = tick
+            }
         }
         .onAppear {
-            now = Date()
-            holidayStore.ensureYears(containing: store.displayedMonth, calendar: calendar)
+            now = fixedNow ?? Date()
+            if settings.holidayRegions.contains(.cn) {
+                holidayStore.ensureYears(containing: store.displayedMonth, calendar: calendar)
+            }
         }
         .onChange(of: store.displayedMonth) { _, newValue in
-            holidayStore.ensureYears(containing: newValue, calendar: calendar)
+            if settings.holidayRegions.contains(.cn) {
+                holidayStore.ensureYears(containing: newValue, calendar: calendar)
+            }
         }
     }
 
@@ -309,7 +336,7 @@ struct PopoverView: View {
                     .font(.system(size: 11.5, weight: cell.isToday || isSelected ? .semibold : .regular))
                     .monospacedDigit()
                     .foregroundStyle(dayForeground(cell: cell, isSelected: isSelected))
-                    .frame(width: 30, height: 18)
+                    .frame(width: 36, height: 18)
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
@@ -321,24 +348,33 @@ struct PopoverView: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         if let badge = cell.badge {
-                            Text(badge.text)
-                                .font(.system(size: 6.5, weight: .bold))
+                            Text(badge.text(language: settings.uiLanguage))
+                                .font(.system(size: settings.uiLanguage == "zh-Hans" ? 6.5 : 5.2, weight: .bold))
                                 .foregroundStyle(isSelected ? Color.white : dayLabelColor(badge.kind))
                                 .padding(.top, 0.5)
-                                .padding(.trailing, 0.5)
+                                .padding(.trailing, 1.5)
                         }
                     }
 
                 if reserveLabelSpace {
                     if let label = cell.label {
-                        Text(label.text)
-                            .font(.system(size: 8.5, weight: label.kind == .festival || label.kind == .holiday ? .semibold : .regular))
-                            .foregroundStyle(dayLabelColor(label.kind))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 10)
-                            .opacity(cell.isInCurrentMonth ? 1 : 0.42)
+                        HStack(spacing: 1) {
+                            Text(label.text)
+                                .font(.system(size: 8.5, weight: label.kind == .holiday ? .semibold : (label.kind == .secondaryHoliday ? .medium : .regular)))
+                                .foregroundStyle(dayLabelColor(label.kind))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.62)
+
+                            if cell.extraHolidayCount > 0 {
+                                Text("+\(cell.extraHolidayCount)")
+                                    .font(.system(size: 6.5, weight: .bold))
+                                    .foregroundStyle(Design.secondaryHolidayTint)
+                                    .fixedSize()
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 10)
+                        .opacity(cell.isInCurrentMonth ? 1 : 0.42)
                     } else {
                         Color.clear
                             .frame(maxWidth: .infinity)
@@ -372,6 +408,7 @@ struct PopoverView: View {
         }
         .buttonStyle(.plain)
         .withoutFocusRing()
+        .help(cell.tooltip ?? "")
     }
 
     private func dayForeground(cell: CalendarDayCell, isSelected: Bool) -> Color {
@@ -384,7 +421,8 @@ struct PopoverView: View {
 
     private func dayLabelColor(_ kind: CalendarDayLabel.Kind) -> Color {
         switch kind {
-        case .festival, .holiday: return Design.festivalRed
+        case .holiday: return Design.festivalRed
+        case .secondaryHoliday: return Design.secondaryHolidayTint
         case .workday: return Design.workdayOrange
         case .solarTerm: return Design.solarTermGreen
         case .lunar: return Design.popoverAuxiliaryText
@@ -470,7 +508,13 @@ struct PopoverView: View {
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
-            .padding(.bottom, 6)
+            .padding(.bottom, selectedDayHolidays.isEmpty ? 6 : 4)
+
+            if !selectedDayHolidays.isEmpty {
+                selectedDayHolidayStrip(selectedDayHolidays)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
 
             if !calendarReady {
                 permissionCard
@@ -1170,6 +1214,13 @@ struct PopoverView: View {
     private func worldClockRow(_ clock: WorldClockItem) -> some View {
         let tz = clock.timeZone
         let isDaytime = isDaytimeHour(in: tz)
+        let cityHoliday = WorldHolidayEngine.worldClockHoliday(
+            for: tz,
+            now: now,
+            chinaStatutoryByDate: holidayStore.holidaysByDate,
+            language: settings.uiLanguage,
+            nameStyle: settings.holidayNameStyle
+        )
 
         return HStack(spacing: 8) {
             Image(systemName: isDaytime ? "sun.max.fill" : "moon.fill")
@@ -1181,14 +1232,28 @@ struct PopoverView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary.opacity(0.9))
                 .lineLimit(1)
+                .layoutPriority(2)
 
-            Spacer(minLength: 6)
+            if let cityHoliday {
+                Text(cityHoliday.shortName)
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Design.festivalRed)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Design.festivalRed.opacity(0.12), in: Capsule())
+                    .help(cityHoliday.name)
+            }
+
+            Spacer(minLength: 4)
 
             Text(worldClockMetaLabel(for: tz))
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(Design.popoverAuxiliaryText)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
 
             Text(formattedTime(in: tz))
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -1314,6 +1379,57 @@ struct PopoverView: View {
         PopoverFormatCache.monthTitle(for: date, locale: locale, calendar: calendar)
     }
 
+    private var selectedDayAnnotation: CalendarDayAnnotation {
+        CalendarAnnotations.annotation(
+            for: store.selectedDate,
+            calendar: calendar,
+            options: annotationOptions
+        )
+    }
+
+    private var selectedDayHolidays: [ResolvedDayHoliday] {
+        selectedDayAnnotation.holidays
+    }
+
+    @ViewBuilder
+    private func selectedDayHolidayStrip(_ holidays: [ResolvedDayHoliday]) -> some View {
+        HolidayFlowLayout(horizontalSpacing: 5, verticalSpacing: 4) {
+            ForEach(holidays) { item in
+                let tint = holidayPillTint(for: item)
+                HStack(spacing: 3.5) {
+                    Text(item.flagPrefix)
+                        .font(.system(size: 9.5))
+                    Text(item.name)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .lineLimit(1)
+                    if item.isOffDayInPrimary && item.category != .adjustedWorkday {
+                        Text(L.t("Off", language: settings.uiLanguage))
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(tint.opacity(0.85))
+                            .padding(.horizontal, 3.5)
+                            .padding(.vertical, 0.5)
+                            .background(tint.opacity(0.14), in: Capsule())
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(tint.opacity(0.11), in: Capsule())
+            }
+        }
+    }
+
+    private func holidayPillTint(for item: ResolvedDayHoliday) -> Color {
+        switch item.category {
+        case .adjustedWorkday:
+            return Design.workdayOrange
+        case .statutory, .traditional:
+            return item.isPrimaryRegion ? Design.festivalRed : Design.secondaryHolidayTint
+        case .custom:
+            return Design.secondaryHolidayTint
+        }
+    }
+
     private func selectedDateHeading(for date: Date) -> String {
         let formatted = PopoverFormatCache.dayHeading(for: date, locale: locale, calendar: calendar)
         let base: String
@@ -1326,8 +1442,16 @@ struct PopoverView: View {
         } else {
             base = formatted
         }
-        if let summary = CalendarAnnotations.summary(for: date, calendar: calendar, options: annotationOptions) {
-            return "\(base) · \(summary)"
+        let info = CalendarAnnotations.annotation(for: date, calendar: calendar, options: annotationOptions)
+        var extras: [String] = []
+        if let term = info.solarTerm, info.holidays.isEmpty {
+            extras.append(term)
+        }
+        if let lunar = info.lunar {
+            extras.append(lunar.monthDayName)
+        }
+        if !extras.isEmpty {
+            return "\(base) · \(extras.joined(separator: " · "))"
         }
         return base
     }
@@ -1468,5 +1592,50 @@ private enum PopoverFormatCache {
         f.dateFormat = use24h ? "HH:mm" : "h:mm a"
         timeFormatters[key] = f
         return f
+    }
+}
+
+/// Compact left-aligned wrapping flow layout used for the selected-day multi-country holiday strip.
+private struct HolidayFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 5
+    var verticalSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            usedWidth = max(usedWidth, x + size.width)
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: min(usedWidth, maxWidth), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
     }
 }
