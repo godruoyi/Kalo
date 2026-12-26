@@ -167,7 +167,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.target = self
         contextMenu.addItem(settingsItem)
 
-        let updateItem = NSMenuItem(title: L.t("Check for Updates…"), action: #selector(checkForUpdates), keyEquivalent: "")
+        let updateItem: NSMenuItem
+        if let info = Updater.shared.state.availableUpdate {
+            updateItem = NSMenuItem(
+                title: L.f("Update to v%@…", info.version),
+                action: #selector(openUpdateWindow),
+                keyEquivalent: ""
+            )
+        } else {
+            updateItem = NSMenuItem(
+                title: L.t("Check for Updates…"),
+                action: #selector(checkForUpdates),
+                keyEquivalent: ""
+            )
+        }
         updateItem.target = self
         contextMenu.addItem(updateItem)
 
@@ -201,6 +214,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.updateStatusItem()
+            }
+            .store(in: &cancellables)
+
+        Updater.shared.$state
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.rebuildContextMenu()
             }
             .store(in: &cancellables)
 
@@ -358,6 +378,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.appearance = appearance
         popover?.applyAppearance(appearance)
         SettingsWindowController.shared.applyAppearance(appearance)
+        UpdateWindowController.shared.applyAppearance(appearance)
+        UpdateWindowController.shared.refreshTitle()
         MeetingReminderManager.shared.applyAppearance(appearance)
     }
 
@@ -422,10 +444,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.show()
     }
 
+    @objc private func openUpdateWindow() {
+        closePopover()
+        if let info = Updater.shared.state.availableUpdate {
+            UpdateWindowController.shared.show(info)
+        }
+    }
+
     @objc private func checkForUpdates() {
         closePopover()
+        if let info = Updater.shared.state.availableUpdate {
+            UpdateWindowController.shared.show(info)
+            return
+        }
         SettingsWindowController.shared.showGeneralTab()
-        Updater.shared.checkNow()
+        Updater.shared.checkNow(openWindowIfAvailable: true)
     }
 
     @objc private func quitApp() {

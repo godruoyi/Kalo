@@ -1001,6 +1001,96 @@ enum SelfTest {
         let manifest = try? JSONDecoder().decode(UpdateManifest.self, from: Data(sampleJSON.utf8))
         expectEqual(manifest?.version, "0.0.2", "Decodes manifest version")
         expect(manifest?.archives[UpdatePolicy.currentArch] != nil, "Manifest contains archive for current arch")
+        if let legacy = manifest {
+            let fallback = UpdatePolicy.pendingReleases(from: legacy, currentVersion: "0.0.1")
+            expectEqual(fallback.count, 1, "Legacy manifest falls back to single release entry")
+            expectEqual(fallback.first?.tag, "v0.0.2", "Legacy fallback preserves latest tag")
+        }
+
+        // Multi-version manifest with rolling release history, maintenance kinds, and archive size
+        let multiJSON = """
+        {
+          "version": "0.0.10",
+          "tag": "v0.0.10",
+          "published_at": "2026-12-23T12:00:00Z",
+          "release_url": "https://github.com/godruoyi/Kalo/releases/tag/v0.0.10",
+          "notes": "- Added release notes update window.",
+          "archives": {
+            "arm64": {
+              "url": "https://github.com/godruoyi/Kalo/releases/download/v0.0.10/Kalo-darwin-arm64.zip",
+              "sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+              "size": 4194304
+            },
+            "amd64": {
+              "url": "https://github.com/godruoyi/Kalo/releases/download/v0.0.10/Kalo-darwin-amd64.zip",
+              "sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+              "size": 4294304
+            }
+          },
+          "releases": [
+            {"version": "0.0.9", "tag": "v0.0.9", "published_at": "2026-12-21T10:00:00Z", "kind": "maintenance", "notes": "- Stability improvements."},
+            {"version": "0.0.10", "tag": "v0.0.10", "published_at": "2026-12-23T12:00:00Z", "kind": "release", "notes": "- Added release notes update window."},
+            {"version": "0.0.10", "tag": "v0.0.10", "published_at": "2026-12-23T12:00:00Z", "kind": "release", "notes": "- Duplicate entry dropped."},
+            {"version": "0.0.8", "tag": "v0.0.8", "published_at": "2026-12-20T08:00:00Z", "kind": "release", "notes": "- Already installed."},
+            {"version": "0.0.11", "tag": "v0.0.11", "published_at": "2026-12-24T08:00:00Z", "kind": "release", "notes": "- Beyond latest version."}
+          ]
+        }
+        """
+        let multiManifest = try? JSONDecoder().decode(UpdateManifest.self, from: Data(multiJSON.utf8))
+        expect(multiManifest != nil, "Decodes multi-release manifest with snake_case keys")
+        if let multiManifest {
+            expectEqual(multiManifest.archives["arm64"]?.size, 4_194_304, "Decodes archive size in bytes")
+            let pending = UpdatePolicy.pendingReleases(from: multiManifest, currentVersion: "0.0.8")
+            expectEqual(pending.map(\.tag), ["v0.0.10", "v0.0.9"], "Filters current < v <= latest, deduplicates, and sorts descending")
+            expectEqual(pending.first?.isMaintenance, false, "Identifies regular release entry")
+            expectEqual(pending.last?.isMaintenance, true, "Identifies maintenance release entry")
+            expect(UpdatePolicy.pendingReleases(from: multiManifest, currentVersion: "0.0.10").isEmpty, "Empty pending list when up to date")
+            expect(UpdatePolicy.pendingReleases(from: multiManifest, currentVersion: "0.0.12").isEmpty, "Empty pending list when ahead of remote")
+        }
+
+        // Release notes formatting & Markdown parser
+        expectEqual(
+            UpdateModel.formatDate("2026-12-23T12:00:00Z", locale: Locale(identifier: "en_US_POSIX")),
+            "Dec 23, 2026",
+            "Formats ISO-8601 release date"
+        )
+        expectEqual(
+            UpdateModel.formatDate("2026-12-23T12:00:00.500Z", locale: Locale(identifier: "en_US_POSIX")),
+            "Dec 23, 2026",
+            "Formats fractional ISO-8601 release date"
+        )
+        expect(UpdateModel.formatDate("not-a-date") == nil, "Returns nil for invalid ISO-8601 date")
+        expectEqual(
+            UpdateModel.compactSummary(for: "- Under-the-hood stability improvements."),
+            "Under-the-hood stability improvements.",
+            "Strips leading bullet marker in compact summary"
+        )
+        expectEqual(
+            UpdateModel.compactSummary(for: "* Fixed popover resize glitch."),
+            "Fixed popover resize glitch.",
+            "Strips asterisk bullet marker in compact summary"
+        )
+
+        let parsedBlocks = ReleaseNotesMarkdownParser.parse("""
+        ## What's Changed
+        - Added Apple Reminders sync
+        * Improved menu bar formatting
+
+        1. First step
+        2. Second step
+
+        Full changelog available on GitHub.
+        """)
+        expectEqual(
+            parsedBlocks,
+            [
+                .heading(level: 2, text: "What's Changed"),
+                .list(ordered: false, start: 1, items: ["Added Apple Reminders sync", "Improved menu bar formatting"]),
+                .list(ordered: true, start: 1, items: ["First step", "Second step"]),
+                .paragraph("Full changelog available on GitHub."),
+            ],
+            "Parses headings, unordered lists, ordered lists, and paragraphs for release notes"
+        )
     }
 
     // MARK: - Property Tests
@@ -2277,12 +2367,73 @@ enum SelfTest {
                 tag: "v\(version)",
                 publishedAt: rng.bool() ? "2026-12-22T08:00:00Z" : nil,
                 releaseURL: rng.bool() ? "https://github.com/godruoyi/Kalo/releases/tag/v\(version)" : nil,
-                archives: archives
+                notes: rng.bool() ? "- Sample release note." : nil,
+                archives: archives,
+                releases: rng.bool()
+                    ? [
+                        UpdateManifest.ReleaseEntry(
+                            version: version,
+                            tag: "v\(version)",
+                            publishedAt: "2026-12-22T08:00:00Z",
+                            kind: rng.bool() ? "release" : "maintenance",
+                            notes: "- Sample release note."
+                        )
+                    ]
+                    : nil
             )
             guard let encoded = try? JSONEncoder().encode(manifest),
                   let decoded = try? JSONDecoder().decode(UpdateManifest.self, from: encoded)
             else { return "manifest failed to round-trip" }
             if decoded != manifest { return "manifest changed during round-trip" }
+            return nil
+        }
+
+        property("pendingReleases returns strictly descending unique entries in (current, latest]", iterations: 200) { rng in
+            let currentPatch = rng.int(in: 0...15)
+            let latestPatch = rng.int(in: 0...20)
+            let current = "0.1.\(currentPatch)"
+            let latest = "0.1.\(latestPatch)"
+
+            var entries: [UpdateManifest.ReleaseEntry] = []
+            let count = rng.int(in: 0...12)
+            for _ in 0..<count {
+                let p = rng.int(in: 0...22)
+                entries.append(
+                    UpdateManifest.ReleaseEntry(
+                        version: "0.1.\(p)",
+                        tag: "v0.1.\(p)",
+                        kind: rng.bool() ? "release" : "maintenance",
+                        notes: "- Change \(p)."
+                    )
+                )
+            }
+
+            let pending = UpdatePolicy.pendingReleases(
+                latestVersion: latest,
+                latestTag: "v\(latest)",
+                latestPublishedAt: nil,
+                latestNotes: "- Latest note.",
+                latestReleaseURL: nil,
+                releases: entries,
+                currentVersion: current
+            )
+
+            if latestPatch <= currentPatch {
+                if !pending.isEmpty { return "expected empty pending list for \(current) -> \(latest)" }
+                return nil
+            }
+            if pending.isEmpty { return "expected non-empty pending list for \(current) -> \(latest)" }
+            var seen = Set<SemVer>()
+            for idx in pending.indices {
+                guard let v = SemVer(pending[idx].version) else { return "unparseable version in pending" }
+                if !seen.insert(v).inserted { return "duplicate version \(v) in pending" }
+                if !(v > SemVer(current)! && v <= SemVer(latest)!) {
+                    return "version \(v) outside (\(current), \(latest)]"
+                }
+                if idx > 0, let prev = SemVer(pending[idx - 1].version), !(prev > v) {
+                    return "pending list not strictly descending: \(prev) then \(v)"
+                }
+            }
             return nil
         }
     }

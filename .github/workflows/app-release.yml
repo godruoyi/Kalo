@@ -41,6 +41,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
+      prev_tag: ${{ steps.v.outputs.prev_tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,10 +53,10 @@ jobs:
           VERSION_INPUT: ${{ github.event.inputs.version }}
         run: |
           set -euo pipefail
+          LATEST="$(git tag --list 'v*' --sort=-v:refname | head -1 || true)"
           if [ -n "${VERSION_INPUT:-}" ]; then
             VERSION="${VERSION_INPUT#v}"
           else
-            LATEST="$(git tag --list 'v*' --sort=-v:refname | head -1 || true)"
             if [ -z "$LATEST" ]; then
               VERSION="0.0.1"
             else
@@ -70,7 +71,8 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
-          echo "Releasing v$VERSION"
+          echo "prev_tag=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "Releasing v$VERSION (previous: ${LATEST:-none})"
 
   build:
     name: test, build & sign dmg
@@ -93,6 +95,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Create git tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,35 +118,27 @@ jobs:
           pattern: Kalo-darwin-*
           merge-multiple: true
 
-      - name: Generate latest.json & checksums
+      - name: Generate release notes, latest.json & checksums
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prep.outputs.version }}
           TAG: ${{ needs.prep.outputs.tag }}
+          PREV_TAG: ${{ needs.prep.outputs.prev_tag }}
           REPO: ${{ github.repository }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_API_BASE: ${{ vars.DEEPSEEK_API_BASE || 'https://api.deepseek.com' }}
+          DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL || 'deepseek-chat' }}
         run: |
           set -euo pipefail
+          mkdir -p release-meta
+          python3 app/scripts/build-release-manifest.py \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --prev-tag "$PREV_TAG" \
+            --repo "$REPO" \
+            --dist-dir dist \
+            --markdown-out release-meta/release-notes.md
           cd dist
-          ARM64_SHA="$(sha256sum Kalo-darwin-arm64.zip | awk '{print $1}')"
-          AMD64_SHA="$(sha256sum Kalo-darwin-amd64.zip | awk '{print $1}')"
-          PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-          cat > latest.json <<EOF
-          {
-            "version": "${VERSION}",
-            "tag": "${TAG}",
-            "publishedAt": "${PUBLISHED_AT}",
-            "releaseURL": "https://github.com/${REPO}/releases/tag/${TAG}",
-            "archives": {
-              "arm64": {
-                "url": "https://github.com/${REPO}/releases/download/${TAG}/Kalo-darwin-arm64.zip",
-                "sha256": "${ARM64_SHA}"
-              },
-              "amd64": {
-                "url": "https://github.com/${REPO}/releases/download/${TAG}/Kalo-darwin-amd64.zip",
-                "sha256": "${AMD64_SHA}"
-              }
-            }
-          }
-          EOF
           sha256sum Kalo-darwin-* latest.json > SHA256SUMS
           cat latest.json
           ls -la
@@ -150,7 +148,7 @@ jobs:
         with:
           tag_name: ${{ needs.prep.outputs.tag }}
           name: Kalo ${{ needs.prep.outputs.tag }}
-          generate_release_notes: true
+          body_path: release-meta/release-notes.md
           files: dist/*
           fail_on_unmatched_files: true
           make_latest: true

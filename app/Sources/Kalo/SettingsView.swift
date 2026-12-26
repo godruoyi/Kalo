@@ -1195,6 +1195,9 @@ struct SettingsView: View {
         case .upToDate:
             return L.t("Kalo is up to date.")
         case .available(let info):
+            if let err = updater.installError {
+                return err
+            }
             return L.f("Version %@ is ready to install.", info.version)
         case .downloading(let info, let progress):
             return L.f("Downloading v%@ (%d%%)…", info.version, Int(progress * 100))
@@ -1212,7 +1215,7 @@ struct SettingsView: View {
         switch updater.state {
         case .idle, .upToDate, .error:
             Button(L.t("Check for Updates")) {
-                updater.checkNow()
+                updater.checkNow(openWindowIfAvailable: true)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -1223,12 +1226,8 @@ struct SettingsView: View {
 
         case .available(let info):
             HStack(spacing: 8) {
-                if let releaseURL = info.releaseURL {
-                    Link(L.t("Release Notes"), destination: releaseURL)
-                        .font(.system(size: 11.5))
-                }
-                Button(L.f("Update to v%@", info.version)) {
-                    updater.installAvailableUpdate()
+                Button(L.t("View Update…")) {
+                    UpdateWindowController.shared.show(info)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)

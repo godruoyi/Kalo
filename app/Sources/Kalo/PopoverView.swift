@@ -188,12 +188,21 @@ struct PopoverView: View {
                     }
                     .keyboardShortcut(",", modifiers: .command)
 
-                    Button {
-                        onClosePopover()
-                        SettingsWindowController.shared.showGeneralTab()
-                        Updater.shared.checkNow()
-                    } label: {
-                        Label(L.t("Check for Updates…"), systemImage: "arrow.down.circle")
+                    if let info = updater.state.availableUpdate {
+                        Button {
+                            onClosePopover()
+                            UpdateWindowController.shared.show(info)
+                        } label: {
+                            Label(L.f("Update to v%@…", info.version), systemImage: "arrow.down.circle")
+                        }
+                    } else {
+                        Button {
+                            onClosePopover()
+                            SettingsWindowController.shared.showGeneralTab()
+                            Updater.shared.checkNow(openWindowIfAvailable: true)
+                        } label: {
+                            Label(L.t("Check for Updates…"), systemImage: "arrow.down.circle")
+                        }
                     }
 
                     Button {
@@ -1208,7 +1217,8 @@ struct PopoverView: View {
                 }
                 Spacer(minLength: 4)
                 Button {
-                    updater.installAvailableUpdate()
+                    onClosePopover()
+                    UpdateWindowController.shared.show(info)
                 } label: {
                     Text(L.t("Update"))
                         .font(.system(size: 10.5, weight: .semibold))
@@ -1225,44 +1235,68 @@ struct PopoverView: View {
             .background(Color.accentColor.opacity(0.08))
 
         case .downloading(let info, let progress):
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(L.f("Downloading v%@…", info.version))
-                        .font(.system(size: 10.5, weight: .medium))
-                    Spacer()
-                    Text("\(Int(progress * 100))%")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Design.popoverSecondaryText)
+            Button {
+                onClosePopover()
+                UpdateWindowController.shared.show(info)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(L.f("Downloading v%@…", info.version))
+                            .font(.system(size: 10.5, weight: .medium))
+                        Spacer()
+                        Text("\(Int(progress * 100))%")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Design.popoverSecondaryText)
+                    }
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
                 }
-                ProgressView(value: progress)
-                    .progressViewStyle(.linear)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .buttonStyle(.plain)
+            .withoutFocusRing()
 
         case .verifying(let info):
-            HStack(spacing: 7) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(L.f("Verifying v%@…", info.version))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Design.popoverSecondaryText)
-                Spacer()
+            Button {
+                onClosePopover()
+                UpdateWindowController.shared.show(info)
+            } label: {
+                HStack(spacing: 7) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(L.f("Verifying v%@…", info.version))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Design.popoverSecondaryText)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .buttonStyle(.plain)
+            .withoutFocusRing()
 
         case .installing(let info):
-            HStack(spacing: 7) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(L.f("Installing v%@…", info.version))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Design.popoverSecondaryText)
-                Spacer()
+            Button {
+                onClosePopover()
+                UpdateWindowController.shared.show(info)
+            } label: {
+                HStack(spacing: 7) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(L.f("Installing v%@…", info.version))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Design.popoverSecondaryText)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .buttonStyle(.plain)
+            .withoutFocusRing()
 
         default:
             EmptyView()

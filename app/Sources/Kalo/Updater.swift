@@ -4,7 +4,7 @@ import Foundation
 
 // MARK: - Semantic Versioning & Update Manifest
 
-struct SemVer: Comparable, Equatable, CustomStringConvertible {
+struct SemVer: Comparable, Equatable, Hashable, CustomStringConvertible {
     let major: Int
     let minor: Int
     let patch: Int
@@ -45,21 +45,168 @@ struct UpdateManifest: Codable, Equatable {
     struct Archive: Codable, Equatable {
         let url: String
         let sha256: String
+        let size: Int?
+
+        init(url: String, sha256: String, size: Int? = nil) {
+            self.url = url
+            self.sha256 = sha256
+            self.size = size
+        }
+    }
+
+    struct ReleaseEntry: Codable, Equatable, Identifiable {
+        let version: String
+        let tag: String
+        let publishedAt: String?
+        let kind: String?
+        let notes: String?
+        let releaseURL: String?
+
+        var id: String { tag }
+        var isMaintenance: Bool { kind?.lowercased() == "maintenance" }
+
+        init(
+            version: String,
+            tag: String,
+            publishedAt: String? = nil,
+            kind: String? = nil,
+            notes: String? = nil,
+            releaseURL: String? = nil
+        ) {
+            self.version = version
+            self.tag = tag
+            self.publishedAt = publishedAt
+            self.kind = kind
+            self.notes = notes
+            self.releaseURL = releaseURL
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case version, tag, publishedAt, published_at, kind, notes, releaseURL, release_url
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.version = try c.decode(String.self, forKey: .version)
+            self.tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? "v\(self.version)"
+            self.publishedAt = try c.decodeIfPresent(String.self, forKey: .publishedAt)
+                ?? c.decodeIfPresent(String.self, forKey: .published_at)
+            self.kind = try c.decodeIfPresent(String.self, forKey: .kind)
+            self.notes = try c.decodeIfPresent(String.self, forKey: .notes)
+            self.releaseURL = try c.decodeIfPresent(String.self, forKey: .releaseURL)
+                ?? c.decodeIfPresent(String.self, forKey: .release_url)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(version, forKey: .version)
+            try c.encode(tag, forKey: .tag)
+            try c.encodeIfPresent(publishedAt, forKey: .publishedAt)
+            try c.encodeIfPresent(kind, forKey: .kind)
+            try c.encodeIfPresent(notes, forKey: .notes)
+            try c.encodeIfPresent(releaseURL, forKey: .releaseURL)
+        }
     }
 
     let version: String
     let tag: String
     let publishedAt: String?
     let releaseURL: String?
+    let notes: String?
     let archives: [String: Archive]
+    let releases: [ReleaseEntry]?
+
+    init(
+        version: String,
+        tag: String,
+        publishedAt: String? = nil,
+        releaseURL: String? = nil,
+        notes: String? = nil,
+        archives: [String: Archive],
+        releases: [ReleaseEntry]? = nil
+    ) {
+        self.version = version
+        self.tag = tag
+        self.publishedAt = publishedAt
+        self.releaseURL = releaseURL
+        self.notes = notes
+        self.archives = archives
+        self.releases = releases
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, tag, publishedAt, published_at, releaseURL, release_url, notes, archives, releases
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.version = try c.decode(String.self, forKey: .version)
+        self.tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? "v\(self.version)"
+        self.publishedAt = try c.decodeIfPresent(String.self, forKey: .publishedAt)
+            ?? c.decodeIfPresent(String.self, forKey: .published_at)
+        self.releaseURL = try c.decodeIfPresent(String.self, forKey: .releaseURL)
+            ?? c.decodeIfPresent(String.self, forKey: .release_url)
+        self.notes = try c.decodeIfPresent(String.self, forKey: .notes)
+        self.archives = try c.decode([String: Archive].self, forKey: .archives)
+        self.releases = try c.decodeIfPresent([ReleaseEntry].self, forKey: .releases)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(tag, forKey: .tag)
+        try c.encodeIfPresent(publishedAt, forKey: .publishedAt)
+        try c.encodeIfPresent(releaseURL, forKey: .releaseURL)
+        try c.encodeIfPresent(notes, forKey: .notes)
+        try c.encode(archives, forKey: .archives)
+        try c.encodeIfPresent(releases, forKey: .releases)
+    }
 }
 
 struct UpdateInfo: Equatable {
     let version: String
     let tag: String
+    let publishedAt: String?
     let downloadURL: URL
+    let downloadSize: Int?
     let sha256: String
     let releaseURL: URL?
+    let notes: String?
+    let releases: [UpdateManifest.ReleaseEntry]
+
+    init(
+        version: String,
+        tag: String,
+        publishedAt: String? = nil,
+        downloadURL: URL,
+        downloadSize: Int? = nil,
+        sha256: String,
+        releaseURL: URL? = nil,
+        notes: String? = nil,
+        releases: [UpdateManifest.ReleaseEntry] = []
+    ) {
+        self.version = version
+        self.tag = tag
+        self.publishedAt = publishedAt
+        self.downloadURL = downloadURL
+        self.downloadSize = downloadSize
+        self.sha256 = sha256
+        self.releaseURL = releaseURL
+        self.notes = notes
+        self.releases = releases
+    }
+
+    func pendingReleases(currentVersion: String) -> [UpdateManifest.ReleaseEntry] {
+        UpdatePolicy.pendingReleases(
+            latestVersion: version,
+            latestTag: tag,
+            latestPublishedAt: publishedAt,
+            latestNotes: notes,
+            latestReleaseURL: releaseURL?.absoluteString,
+            releases: releases,
+            currentVersion: currentVersion
+        )
+    }
 }
 
 enum UpdateState: Equatable {
@@ -89,6 +236,15 @@ enum UpdateState: Equatable {
             return false
         }
     }
+
+    var isInstalling: Bool {
+        switch self {
+        case .downloading, .verifying, .installing:
+            return true
+        default:
+            return false
+        }
+    }
 }
 
 enum UpdatePolicy {
@@ -103,6 +259,58 @@ enum UpdatePolicy {
     static func isNewerVersion(remote: String, current: String) -> Bool {
         guard let r = SemVer(remote), let c = SemVer(current) else { return false }
         return r > c
+    }
+
+    /// Returns all pending releases where `currentVersion < entry.version <= latestVersion`,
+    /// deduplicated by semantic version and sorted descending (latest version first).
+    /// Falls back to a single synthesized entry when `releases` is empty (legacy manifest).
+    static func pendingReleases(
+        latestVersion: String,
+        latestTag: String,
+        latestPublishedAt: String?,
+        latestNotes: String?,
+        latestReleaseURL: String?,
+        releases: [UpdateManifest.ReleaseEntry]?,
+        currentVersion: String
+    ) -> [UpdateManifest.ReleaseEntry] {
+        guard isNewerVersion(remote: latestVersion, current: currentVersion) else { return [] }
+
+        if let list = releases, !list.isEmpty {
+            var seen = Set<SemVer>()
+            let filtered = list.filter { entry in
+                guard let parsed = SemVer(entry.version) else { return false }
+                guard isNewerVersion(remote: entry.version, current: currentVersion),
+                      !isNewerVersion(remote: entry.version, current: latestVersion)
+                else { return false }
+                return seen.insert(parsed).inserted
+            }
+            if !filtered.isEmpty {
+                return filtered.sorted { isNewerVersion(remote: $0.version, current: $1.version) }
+            }
+        }
+
+        return [
+            UpdateManifest.ReleaseEntry(
+                version: latestVersion,
+                tag: latestTag,
+                publishedAt: latestPublishedAt,
+                kind: nil,
+                notes: latestNotes,
+                releaseURL: latestReleaseURL
+            )
+        ]
+    }
+
+    static func pendingReleases(from manifest: UpdateManifest, currentVersion: String) -> [UpdateManifest.ReleaseEntry] {
+        pendingReleases(
+            latestVersion: manifest.version,
+            latestTag: manifest.tag,
+            latestPublishedAt: manifest.publishedAt,
+            latestNotes: manifest.notes,
+            latestReleaseURL: manifest.releaseURL,
+            releases: manifest.releases,
+            currentVersion: currentVersion
+        )
     }
 
     static func isTrustedDownloadURL(_ url: URL, allowCustomOverride: Bool = false) -> Bool {
@@ -144,9 +352,13 @@ enum UpdatePolicy {
 final class Updater: ObservableObject {
     static let shared = Updater()
 
-    static let defaultManifestURL = URL(string: "https://github.com/godruoyi/Kalo/releases/latest/download/latest.json")!
+    nonisolated static let defaultManifestURL = URL(string: "https://github.com/godruoyi/Kalo/releases/latest/download/latest.json")!
+    nonisolated static let defaultGitHubReleasesAPIURL = URL(string: "https://api.github.com/repos/godruoyi/Kalo/releases?per_page=30")!
 
     @Published private(set) var state: UpdateState = .idle
+    /// Latest installation error kept inline without clearing the available `UpdateInfo`,
+    /// so the Update Window stays open and lets the user retry or download manually.
+    @Published private(set) var installError: String?
 
     private var lastCheckDate: Date?
     private var activeTask: Task<Void, Never>?
@@ -178,16 +390,24 @@ final class Updater: ObservableObject {
         if let last = lastCheckDate, Date().timeIntervalSince(last) < minInterval {
             return
         }
-        checkNow(silent: true)
+        checkNow(silent: true, openWindowIfAvailable: false)
     }
 
     /// Manually or silently check the release manifest for a newer version.
-    func checkNow(silent: Bool = false) {
+    /// When `openWindowIfAvailable` is true, opens the Update Window automatically if a newer version is found.
+    func checkNow(silent: Bool = false, openWindowIfAvailable: Bool = false) {
+        if state.isInstalling {
+            if openWindowIfAvailable, let info = state.availableUpdate {
+                UpdateWindowController.shared.show(info)
+            }
+            return
+        }
         guard !state.isBusy else { return }
         lastCheckDate = Date()
 
         let previousState = state
         if !silent {
+            installError = nil
             state = .checking
         }
 
@@ -210,6 +430,7 @@ final class Updater: ObservableObject {
 
                 let manifest = try JSONDecoder().decode(UpdateManifest.self, from: data)
                 guard UpdatePolicy.isNewerVersion(remote: manifest.version, current: installedVersion) else {
+                    self.installError = nil
                     self.state = .upToDate(checkedAt: Date())
                     return
                 }
@@ -222,16 +443,35 @@ final class Updater: ObservableObject {
                     throw UpdateError.invalidManifest
                 }
 
+                // Best-effort enrichment for legacy manifests that do not carry `releases` or `notes`.
+                var resolvedReleases = manifest.releases ?? []
+                let trimmedNotes = (manifest.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if resolvedReleases.isEmpty && trimmedNotes.isEmpty && !allowOverride {
+                    resolvedReleases = await Self.fetchGitHubReleasesFallback(installedVersion: installedVersion)
+                }
+
                 let releaseURL = manifest.releaseURL.flatMap(URL.init(string:))
+                let resolvedTopNotes: String? = !trimmedNotes.isEmpty
+                    ? trimmedNotes
+                    : resolvedReleases.first(where: { $0.tag == manifest.tag || $0.version == manifest.version })?.notes
+
                 let info = UpdateInfo(
                     version: manifest.version,
                     tag: manifest.tag,
+                    publishedAt: manifest.publishedAt,
                     downloadURL: downloadURL,
+                    downloadSize: archive.size,
                     sha256: archive.sha256.lowercased(),
-                    releaseURL: releaseURL
+                    releaseURL: releaseURL,
+                    notes: resolvedTopNotes,
+                    releases: resolvedReleases
                 )
                 Log.info("Update available: v\(info.version) (current: v\(installedVersion))")
+                self.installError = nil
                 self.state = .available(info)
+                if openWindowIfAvailable {
+                    UpdateWindowController.shared.show(info)
+                }
             } catch is CancellationError {
                 if !silent { self.state = previousState }
             } catch {
@@ -252,19 +492,20 @@ final class Updater: ObservableObject {
 
         let targetAppURL = Bundle.main.bundleURL.standardizedFileURL
         guard targetAppURL.pathExtension == "app" else {
-            state = .error(L.t("Updates can only be installed when running from a packaged Kalo.app bundle."))
+            installError = L.t("Updates can only be installed when running from a packaged Kalo.app bundle.")
             return
         }
 
         let parentDir = targetAppURL.deletingLastPathComponent()
         guard FileManager.default.isWritableFile(atPath: parentDir.path) else {
-            state = .error(L.t("Cannot update Kalo in this read-only location. Move Kalo.app to Applications first."))
+            installError = L.t("Cannot update Kalo in this read-only location. Move Kalo.app to Applications first.")
             return
         }
 
         let expectedBundleID = currentBundleID
         let installedVersion = currentVersion
 
+        installError = nil
         state = .downloading(info, progress: 0)
         activeTask?.cancel()
         activeTask = Task { [weak self] in
@@ -286,7 +527,9 @@ final class Updater: ObservableObject {
                     throw UpdateError.httpStatus(http.statusCode)
                 }
 
-                let expectedBytes = max(response.expectedContentLength, 0)
+                let expectedBytes = response.expectedContentLength > 0
+                    ? response.expectedContentLength
+                    : Int64(info.downloadSize ?? 0)
                 FileManager.default.createFile(atPath: zipURL.path, contents: nil)
                 let handle = try FileHandle(forWritingTo: zipURL)
                 var hasher = SHA256()
@@ -357,8 +600,53 @@ final class Updater: ObservableObject {
             } catch {
                 try? FileManager.default.removeItem(at: tempDir)
                 Log.error("Update installation failed: \(error.localizedDescription)")
-                self.state = .error(error.localizedDescription)
+                self.installError = error.localizedDescription
+                self.state = .available(info)
             }
+        }
+    }
+
+    // MARK: - GitHub Releases Fallback
+
+    private struct GitHubReleaseDTO: Decodable {
+        let tag_name: String
+        let body: String?
+        let published_at: String?
+        let html_url: String?
+        let draft: Bool?
+        let prerelease: Bool?
+    }
+
+    nonisolated private static func fetchGitHubReleasesFallback(installedVersion: String) async -> [UpdateManifest.ReleaseEntry] {
+        var request = URLRequest(
+            url: defaultGitHubReleasesAPIURL,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: 8
+        )
+        request.setValue("Kalo/\(installedVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return []
+            }
+            let items = try JSONDecoder().decode([GitHubReleaseDTO].self, from: data)
+            return items.compactMap { item in
+                guard item.draft != true, item.prerelease != true else { return nil }
+                guard let parsed = SemVer(item.tag_name) else { return nil }
+                let trimmedBody = (item.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return UpdateManifest.ReleaseEntry(
+                    version: parsed.description,
+                    tag: item.tag_name,
+                    publishedAt: item.published_at,
+                    kind: nil,
+                    notes: trimmedBody.isEmpty ? nil : trimmedBody,
+                    releaseURL: item.html_url
+                )
+            }
+        } catch {
+            return []
         }
     }
 
