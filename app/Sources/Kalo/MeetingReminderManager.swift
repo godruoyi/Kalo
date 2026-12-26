@@ -308,9 +308,27 @@ struct MeetingAlertCardView: View {
     let onJoin: (URL) -> Void
     let onSnooze: () -> Void
     let onDismiss: () -> Void
+    var fixedNow: Date? = nil
 
-    @State private var now: Date = Date()
+    @State private var now: Date
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    init(
+        event: CalendarEventItem,
+        settings: Settings,
+        onJoin: @escaping (URL) -> Void,
+        onSnooze: @escaping () -> Void,
+        onDismiss: @escaping () -> Void,
+        fixedNow: Date? = nil
+    ) {
+        self.event = event
+        self.settings = settings
+        self.onJoin = onJoin
+        self.onSnooze = onSnooze
+        self.onDismiss = onDismiss
+        self.fixedNow = fixedNow
+        _now = State(initialValue: fixedNow ?? Date())
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -404,7 +422,9 @@ struct MeetingAlertCardView: View {
         )
         .preferredColorScheme(settings.appearance.colorScheme)
         .onReceive(timer) { tick in
-            now = tick
+            if fixedNow == nil {
+                now = tick
+            }
         }
     }
 

@@ -71,7 +71,8 @@ struct SettingsView: View {
     @ObservedObject private var holidayStore = HolidayStore.shared
     @State private var selectedTab: SettingsTab
     @State private var hoveredTab: SettingsTab?
-    @State private var previewDate: Date = Date()
+    @State private var previewDate: Date
+    private let fixedNow: Date?
     @State private var timeZoneQuery: String = ""
     @State private var holidayRegionQuery: String = ""
     @State private var customHolidayName: String = ""
@@ -87,12 +88,15 @@ struct SettingsView: View {
         settings: Settings,
         store: CalendarStore,
         reminderStore: ReminderStore? = nil,
-        initialTab: SettingsTab = .general
+        initialTab: SettingsTab = .general,
+        fixedNow: Date? = nil
     ) {
         self.settings = settings
         self.store = store
         self.reminderStore = reminderStore ?? .shared
+        self.fixedNow = fixedNow
         _selectedTab = State(initialValue: initialTab)
+        _previewDate = State(initialValue: fixedNow ?? Date())
     }
 
     var body: some View {
@@ -108,7 +112,9 @@ struct SettingsView: View {
         .ignoresSafeArea()
         .preferredColorScheme(settings.appearance.colorScheme)
         .onReceive(previewTimer) { tick in
-            previewDate = tick
+            if fixedNow == nil {
+                previewDate = tick
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .kaloSelectGeneralSettingsTab)) { _ in
             selectedTab = .general

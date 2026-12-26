@@ -99,6 +99,9 @@ enum ScreenshotGenerator {
         // 1. Menu Bar & Popover — Calendar, World Holidays & World Clocks (Dark)
         // Measure live PopoverView height so dynamic rows (holiday strip, lunar dates, world clocks)
         // never overflow the canvas and push the top menu bar off-screen.
+        // Unified canvas width (860pt / 1720px @2x) across every documentation screenshot so all
+        // images align flush in README.md and render UI elements at an identical physical scale.
+        let unifiedWidth: CGFloat = 860
         let menuBarHeight: CGFloat = 36
         let bottomWallpaperMargin: CGFloat = 18
 
@@ -134,7 +137,7 @@ enum ScreenshotGenerator {
         )
         guard render(
             view: popoverScene,
-            size: CGSize(width: 640, height: popoverCanvasHeight(for: heroPopover)),
+            size: CGSize(width: unifiedWidth, height: popoverCanvasHeight(for: heroPopover)),
             to: dir.appendingPathComponent("popover-dark.png")
         ) else {
             return false
@@ -163,7 +166,7 @@ enum ScreenshotGenerator {
         )
         guard render(
             view: remindersPopoverScene,
-            size: CGSize(width: 640, height: popoverCanvasHeight(for: remindersPopover)),
+            size: CGSize(width: unifiedWidth, height: popoverCanvasHeight(for: remindersPopover)),
             to: dir.appendingPathComponent("popover-reminders-dark.png")
         ) else {
             return false
@@ -189,11 +192,11 @@ enum ScreenshotGenerator {
             isSample: false
         )
         let alertScene = AlertScreenshotScene(event: alertEvent, settings: settings, now: now, wallpaper: wallpaper)
-        guard render(view: alertScene, size: CGSize(width: 600, height: 280), to: dir.appendingPathComponent("meeting-alert-dark.png")) else {
+        guard render(view: alertScene, size: CGSize(width: unifiedWidth, height: 300), to: dir.appendingPathComponent("meeting-alert-dark.png")) else {
             return false
         }
 
-        // 4. Settings — Menu Bar Tab (Dark)
+        // 4. Settings Tabs (Dark)
         let settingsTabs: [(SettingsTab, String)] = [
             (.menuBar, "settings-menubar-dark.png"),
             (.calendar, "settings-calendar-dark.png"),
@@ -207,9 +210,10 @@ enum ScreenshotGenerator {
                 store: store,
                 reminderStore: reminderStore,
                 tab: tab,
+                now: now,
                 wallpaper: wallpaper
             )
-            guard render(view: scene, size: CGSize(width: 860, height: 650), to: dir.appendingPathComponent(filename)) else {
+            guard render(view: scene, size: CGSize(width: unifiedWidth, height: 650), to: dir.appendingPathComponent(filename)) else {
                 return false
             }
         }
@@ -449,7 +453,8 @@ private struct AlertScreenshotScene: View {
                         settings: settings,
                         onJoin: { _ in },
                         onSnooze: {},
-                        onDismiss: {}
+                        onDismiss: {},
+                        fixedNow: now
                     )
                     .frame(width: 340)
                     .background(
@@ -474,6 +479,7 @@ private struct SettingsScreenshotScene: View {
     let store: CalendarStore
     let reminderStore: ReminderStore
     let tab: SettingsTab
+    let now: Date
     let wallpaper: NSImage?
 
     var body: some View {
@@ -485,7 +491,8 @@ private struct SettingsScreenshotScene: View {
                     settings: settings,
                     store: store,
                     reminderStore: reminderStore,
-                    initialTab: tab
+                    initialTab: tab,
+                    fixedNow: now
                 )
                     .frame(width: Design.settingsWidth, height: Design.settingsHeight)
                     .background(Color(hex: 0x1E1E1F))
