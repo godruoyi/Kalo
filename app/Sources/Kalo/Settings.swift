@@ -51,6 +51,20 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     }
 }
 
+enum PopoverStyle: String, CaseIterable, Identifiable {
+    case classic
+    case soft
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .classic: return "Classic"
+        case .soft: return "Soft"
+        }
+    }
+}
+
 enum ReminderStyle: String, CaseIterable, Identifiable {
     case floatingCard
     case systemNotification
@@ -219,6 +233,7 @@ final class Settings: ObservableObject {
             NSApp?.appearance = appearance.nsAppearance
         }
     }
+    @Published var popoverStyle: PopoverStyle { didSet { save(popoverStyle.rawValue, "popoverStyle") } }
     @Published var autoCheckUpdates: Bool { didSet { save(autoCheckUpdates, "autoCheckUpdates") } }
 
     init(defaults: UserDefaults = .standard) {
@@ -303,6 +318,7 @@ final class Settings: ObservableObject {
         }
 
         self.appearance = AppAppearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system
+        self.popoverStyle = PopoverStyle(rawValue: defaults.string(forKey: "popoverStyle") ?? "") ?? .classic
         self.autoCheckUpdates = defaults.object(forKey: "autoCheckUpdates") as? Bool ?? true
     }
 

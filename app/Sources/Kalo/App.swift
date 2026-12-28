@@ -39,6 +39,14 @@ enum Main {
             }
             exit(ok ? 0 : 1)
         }
+
+        if let idx = args.firstIndex(of: "--style-comparison"), idx + 1 < args.count {
+            let dir = args[idx + 1]
+            let ok = MainActor.assumeIsolated {
+                ScreenshotGenerator.generateStyleComparison(into: dir)
+            }
+            exit(ok ? 0 : 1)
+        }
         #endif
 
         MainActor.assumeIsolated {

@@ -16,6 +16,16 @@ Kalo replaces the default macOS clock with a single drop-down panel for your who
 
 ---
 
+### Two visual styles — Classic & Soft
+
+Prefer a tactile, sculpted look? Switch to the **Soft** popover style in **Settings › General** for recessed calendar and agenda wells, raised controls, and a quick **Week / Month** toggle — available in both Light and Dark appearances.
+
+<p align="center">
+  <img src="docs/screenshots/popover-soft.png" alt="Kalo Soft popover style in Light and Dark appearances" width="680" />
+</p>
+
+---
+
 ### Never miss a meeting
 
 Right before a call starts, Kalo shows a quiet floating card in the corner of your screen with a live countdown, a one-click **Join** button, and **Snooze 1m**. Works with Google Meet, Zoom, Microsoft Teams, Webex, Feishu / Lark, Tencent Meeting / VooV, DingTalk, FaceTime, Whereby, and Jitsi.

@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-struct PopoverView: View {
+struct ClassicPopoverView: View {
     @ObservedObject var settings: Settings
     @ObservedObject var store: CalendarStore
     @ObservedObject var reminderStore: ReminderStore = .shared
@@ -1525,10 +1525,11 @@ struct PopoverView: View {
 }
 
 @MainActor
-private enum PopoverFormatCache {
+enum PopoverFormatCache {
     private static var monthFormatters: [String: DateFormatter] = [:]
     private static var headingFormatters: [String: DateFormatter] = [:]
     private static var shortDateFormatters: [String: DateFormatter] = [:]
+    private static var weekdayFormatters: [String: DateFormatter] = [:]
     private static var timeFormatters: [String: DateFormatter] = [:]
 
     static func monthTitle(for date: Date, locale: Locale, calendar: Calendar) -> String {
@@ -1557,6 +1558,22 @@ private enum PopoverFormatCache {
             nf.locale = locale
             nf.setLocalizedDateFormatFromTemplate("EEEMMMd")
             headingFormatters[key] = nf
+            f = nf
+        }
+        f.calendar = calendar
+        return f.string(from: date)
+    }
+
+    static func weekdayName(for date: Date, locale: Locale, calendar: Calendar) -> String {
+        let key = locale.identifier
+        let f: DateFormatter
+        if let cached = weekdayFormatters[key] {
+            f = cached
+        } else {
+            let nf = DateFormatter()
+            nf.locale = locale
+            nf.setLocalizedDateFormatFromTemplate("EEEE")
+            weekdayFormatters[key] = nf
             f = nf
         }
         f.calendar = calendar
@@ -1596,7 +1613,7 @@ private enum PopoverFormatCache {
 }
 
 /// Compact left-aligned wrapping flow layout used for the selected-day multi-country holiday strip.
-private struct HolidayFlowLayout: Layout {
+struct HolidayFlowLayout: Layout {
     var horizontalSpacing: CGFloat = 5
     var verticalSpacing: CGFloat = 4
 

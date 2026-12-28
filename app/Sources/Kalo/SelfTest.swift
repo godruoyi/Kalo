@@ -75,6 +75,7 @@ enum SelfTest {
         testHolidayData()
         testDesignAccessibility()
         testPopoverChromeShape()
+        testPopoverStyle()
         testMeetingReminderPolicy()
         testReminderOrganizer()
         testUpdater()
@@ -1055,6 +1056,28 @@ enum SelfTest {
         expect(path.contains(CGPoint(x: 160, y: 100)), "Chrome interior is filled")
         expect(!path.contains(CGPoint(x: 1, y: 1)), "Rounded corner stays transparent")
         expect(!path.contains(CGPoint(x: -1, y: 100)), "Outside point stays transparent")
+    }
+
+    private static func testPopoverStyle() {
+        expectEqual(PopoverStyle.classic.rawValue, "classic", "Classic style raw value")
+        expectEqual(PopoverStyle.soft.rawValue, "soft", "Soft style raw value")
+        expectEqual(PopoverStyle.allCases.count, 2, "Popover style option count")
+
+        let suite = "com.godruoyi.kalo.selftest.popoverStyle.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            expect(false, "Failed to create ephemeral defaults for PopoverStyle test")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        MainActor.assumeIsolated {
+            let settings = Settings(defaults: defaults)
+            expectEqual(settings.popoverStyle, .classic, "Popover style defaults to classic")
+            settings.popoverStyle = .soft
+            expectEqual(defaults.string(forKey: "popoverStyle"), "soft", "Popover style persists to defaults")
+            let reloaded = Settings(defaults: defaults)
+            expectEqual(reloaded.popoverStyle, .soft, "Popover style reloads from defaults")
+        }
     }
 
     private static func testHolidayData() {

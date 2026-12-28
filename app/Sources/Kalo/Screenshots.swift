@@ -143,7 +143,83 @@ enum ScreenshotGenerator {
             return false
         }
 
-        // 2. Popover with Apple Reminders Merged Timeline & Calendar Rings (Dark)
+        // 2. Popover — Soft Style Showcase (Light & Dark side-by-side)
+        let softLightSuite = "com.godruoyi.kalo.screenshots.softlight.\(UUID().uuidString)"
+        let softLightDefaults = UserDefaults(suiteName: softLightSuite)!
+        defer { softLightDefaults.removePersistentDomain(forName: softLightSuite) }
+        let softLightSettings = Settings(defaults: softLightDefaults)
+        softLightSettings.uiLanguage = settings.uiLanguage
+        softLightSettings.appearance = .light
+        softLightSettings.popoverStyle = .soft
+        softLightSettings.iconStyle = settings.iconStyle
+        softLightSettings.showDate = settings.showDate
+        softLightSettings.showWeekday = settings.showWeekday
+        softLightSettings.showWeekNumber = settings.showWeekNumber
+        softLightSettings.showTime = settings.showTime
+        softLightSettings.use24HourClock = settings.use24HourClock
+        softLightSettings.showSeconds = settings.showSeconds
+        softLightSettings.showNextEventInMenuBar = settings.showNextEventInMenuBar
+        softLightSettings.showCalendarWeekNumbers = settings.showCalendarWeekNumbers
+        softLightSettings.holidayRegions = settings.holidayRegions
+        softLightSettings.showTraditionalFestivals = settings.showTraditionalFestivals
+        softLightSettings.showLunarCalendar = settings.showLunarCalendar
+        softLightSettings.showSolarTerms = settings.showSolarTerms
+        softLightSettings.showWorldClocks = settings.showWorldClocks
+        softLightSettings.showRemindersInPopover = false
+        softLightSettings.useSampleEvents = false
+        softLightSettings.worldClocks = settings.worldClocks
+
+        settings.popoverStyle = .soft
+        let softLightPopover = PopoverView(
+            settings: softLightSettings,
+            store: store,
+            reminderStore: reminderStore,
+            onOpenSettings: {},
+            onClosePopover: {},
+            onQuit: {},
+            fixedNow: now
+        )
+        let softDarkPopover = PopoverView(
+            settings: settings,
+            store: store,
+            reminderStore: reminderStore,
+            onOpenSettings: {},
+            onClosePopover: {},
+            onQuit: {},
+            fixedNow: now
+        )
+        let softMeasured = max(
+            measureHeight(of: softLightPopover, width: Design.popoverWidth, dark: false),
+            measureHeight(of: softDarkPopover, width: Design.popoverWidth, dark: true)
+        )
+        let softCanvasHeight = max(
+            730,
+            ceil(
+                menuBarHeight
+                    + PopoverChromeMetrics.menuBarGap
+                    + softMeasured
+                    + PopoverChromeMetrics.shadowPadding
+                    + bottomWallpaperMargin
+            )
+        )
+        let softShowcaseScene = SoftStyleShowcaseScene(
+            lightSettings: softLightSettings,
+            darkSettings: settings,
+            store: store,
+            reminderStore: reminderStore,
+            now: now,
+            wallpaper: wallpaper
+        )
+        guard render(
+            view: softShowcaseScene,
+            size: CGSize(width: unifiedWidth, height: softCanvasHeight),
+            to: dir.appendingPathComponent("popover-soft.png")
+        ) else {
+            return false
+        }
+        settings.popoverStyle = .classic
+
+        // 3. Popover with Apple Reminders Merged Timeline & Calendar Rings (Dark)
         settings.showRemindersInPopover = true
         settings.remindersLayout = .merged
         settings.showOverdueRemindersOnToday = true
@@ -218,7 +294,129 @@ enum ScreenshotGenerator {
             }
         }
 
-        print("✓ Generated \(3 + settingsTabs.count) Dark-mode screenshots in \(dir.path)")
+        print("✓ Generated \(4 + settingsTabs.count) documentation screenshots in \(dir.path)")
+        return true
+    }
+
+    /// Renders classic/soft popovers in light and dark for side-by-side visual comparison.
+    static func generateStyleComparison(into directoryPath: String) -> Bool {
+        let dir = URL(fileURLWithPath: directoryPath, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            fputs("✗ Failed to create comparison directory: \(error.localizedDescription)\n", stderr)
+            return false
+        }
+
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let wallpaper = NSImage(contentsOf: cwd.appendingPathComponent("app/scripts/assets/backdrop.jpg"))
+
+        let suiteName = "com.godruoyi.kalo.stylecomparison.\(UUID().uuidString)"
+        let ephemeralDefaults = UserDefaults(suiteName: suiteName)!
+        defer { ephemeralDefaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = Settings(defaults: ephemeralDefaults)
+        settings.uiLanguage = "en"
+        settings.iconStyle = .none
+        settings.showDate = true
+        settings.showWeekday = true
+        settings.showWeekNumber = false
+        settings.showTime = true
+        settings.use24HourClock = true
+        settings.showSeconds = false
+        settings.showNextEventInMenuBar = false
+        settings.showCalendarWeekNumbers = false
+        settings.holidayRegions = [.cn, .us, .jp]
+        settings.showTraditionalFestivals = true
+        settings.showLunarCalendar = true
+        settings.showSolarTerms = true
+        settings.showWorldClocks = true
+        settings.showRemindersInPopover = false
+        settings.useSampleEvents = false
+        settings.worldClocks = [
+            WorldClockItem(timeZoneIdentifier: "Asia/Tokyo", customName: "Tokyo"),
+            WorldClockItem(timeZoneIdentifier: "Europe/London", customName: "London"),
+            WorldClockItem(timeZoneIdentifier: "America/New_York", customName: "New York"),
+        ]
+
+        // Align with the reference video's Friday, December 25, 2026.
+        var comps = DateComponents(year: 2026, month: 12, day: 25, hour: 10, minute: 30, second: 0)
+        comps.timeZone = .current
+        let now = Calendar(identifier: .gregorian).date(from: comps) ?? Date()
+
+        let store = CalendarStore.shared
+        store.loadScreenshotDemoData(referenceDate: now)
+        let reminderStore = ReminderStore.shared
+        reminderStore.loadScreenshotDemoData(referenceDate: now)
+        L.current = "en"
+
+        HolidayStore.shared.refresh(years: [2026, 2027])
+        RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+
+        let canvasWidth = Design.popoverWidth + PopoverChromeMetrics.shadowPadding * 2
+        let variants: [(PopoverStyle, Bool, String)] = [
+            (.classic, false, "classic-light.png"),
+            (.classic, true, "classic-dark.png"),
+            (.soft, false, "soft-light.png"),
+            (.soft, true, "soft-dark.png"),
+        ]
+
+        for (style, dark, filename) in variants {
+            settings.popoverStyle = style
+            settings.appearance = dark ? .dark : .light
+            let popover = PopoverView(
+                settings: settings,
+                store: store,
+                reminderStore: reminderStore,
+                onOpenSettings: {},
+                onClosePopover: {},
+                onQuit: {},
+                fixedNow: now
+            )
+            let measured = measureHeight(of: popover, width: Design.popoverWidth, dark: dark)
+            let canvasHeight = measured + PopoverChromeMetrics.shadowPadding * 2
+            let scene = StyleComparisonScene(
+                settings: settings,
+                store: store,
+                reminderStore: reminderStore,
+                now: now,
+                dark: dark
+            )
+            guard render(
+                view: scene,
+                size: CGSize(width: canvasWidth, height: canvasHeight),
+                to: dir.appendingPathComponent(filename),
+                dark: dark
+            ) else {
+                return false
+            }
+        }
+
+        settings.popoverStyle = .soft
+        for dark in [false, true] {
+            settings.appearance = dark ? .dark : .light
+            let scene = SettingsScreenshotScene(
+                settings: settings,
+                store: store,
+                reminderStore: reminderStore,
+                tab: .general,
+                now: now,
+                wallpaper: wallpaper
+            )
+            guard render(
+                view: scene,
+                size: CGSize(width: 860, height: 650),
+                to: dir.appendingPathComponent(dark ? "settings-general-dark.png" : "settings-general-light.png"),
+                dark: dark
+            ) else {
+                return false
+            }
+        }
+
+        print("✓ Generated style comparison screenshots in \(dir.path)")
         return true
     }
 
@@ -228,15 +426,15 @@ enum ScreenshotGenerator {
         override var canBecomeKey: Bool { true }
     }
 
-    private static func measureHeight<V: View>(of view: V, width: CGFloat) -> CGFloat {
-        let dark = NSAppearance(named: .darkAqua)
+    private static func measureHeight<V: View>(of view: V, width: CGFloat, dark: Bool = true) -> CGFloat {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let constrained = view
             .frame(width: width)
             .fixedSize(horizontal: false, vertical: true)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(dark ? .dark : .light)
             .environment(\.controlActiveState, .key)
         let hosting = NSHostingView(rootView: constrained)
-        hosting.appearance = dark
+        hosting.appearance = appearance
         hosting.frame = NSRect(x: 0, y: 0, width: width, height: 2000)
         hosting.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.03))
@@ -244,15 +442,15 @@ enum ScreenshotGenerator {
         return hosting.fittingSize.height
     }
 
-    private static func render<V: View>(view: V, size: CGSize, to url: URL, scale: CGFloat = 2.0) -> Bool {
-        let dark = NSAppearance(named: .darkAqua)
+    private static func render<V: View>(view: V, size: CGSize, to url: URL, scale: CGFloat = 2.0, dark: Bool = true) -> Bool {
+        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let framed = view
             .frame(width: size.width, height: size.height, alignment: .top)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(dark ? .dark : .light)
             .environment(\.controlActiveState, .key)
 
         let hosting = NSHostingView(rootView: framed)
-        hosting.appearance = dark
+        hosting.appearance = appearance
         hosting.frame = NSRect(origin: .zero, size: size)
 
         let window = ActiveRenderWindow(
@@ -261,7 +459,7 @@ enum ScreenshotGenerator {
             backing: .buffered,
             defer: false
         )
-        window.appearance = dark
+        window.appearance = appearance
         window.isOpaque = false
         window.backgroundColor = .clear
         window.contentView = hosting
@@ -292,8 +490,8 @@ enum ScreenshotGenerator {
         rep.size = size
 
         NSGraphicsContext.saveGraphicsState()
-        if let dark {
-            dark.performAsCurrentDrawingAppearance {
+        if let appearance {
+            appearance.performAsCurrentDrawingAppearance {
                 hosting.cacheDisplay(in: hosting.bounds, to: rep)
             }
         } else {
@@ -392,6 +590,74 @@ private struct SeamlessMenuBarStrip: View {
     }
 }
 
+/// Hosts a SwiftUI subtree inside an `NSHostingView` with an explicit `NSAppearance`
+/// so dynamic `NSColor(name:)` tokens resolve to Light or Dark independently within one scene.
+private struct AppearancePinnedView<Content: View>: NSViewRepresentable {
+    let dark: Bool
+    let content: Content
+
+    func makeNSView(context: Context) -> NSHostingView<Content> {
+        let hosting = NSHostingView(rootView: content)
+        hosting.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        return hosting
+    }
+
+    func updateNSView(_ nsView: NSHostingView<Content>, context: Context) {
+        nsView.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        nsView.rootView = content
+    }
+}
+
+private struct SoftStyleShowcaseScene: View {
+    let lightSettings: Settings
+    let darkSettings: Settings
+    let store: CalendarStore
+    let reminderStore: ReminderStore
+    let now: Date
+    let wallpaper: NSImage?
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            WallpaperBackdrop(wallpaper: wallpaper)
+
+            VStack(alignment: .trailing, spacing: 0) {
+                SeamlessMenuBarStrip(settings: darkSettings, now: now, highlightKalo: true)
+
+                HStack(alignment: .top, spacing: 28) {
+                    softPanel(settings: lightSettings, dark: false)
+                    softPanel(settings: darkSettings, dark: true)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, PopoverChromeMetrics.menuBarGap - PopoverChromeMetrics.shadowPadding)
+            }
+        }
+    }
+
+    private func softPanel(settings: Settings, dark: Bool) -> some View {
+        AppearancePinnedView(
+            dark: dark,
+            content: PopoverChromeView(
+                settings: settings,
+                cornerRadius: PopoverChromeMetrics.cornerRadius,
+                shadowPadding: PopoverChromeMetrics.shadowPadding,
+                content: SoftPopoverView(
+                    settings: settings,
+                    store: store,
+                    reminderStore: reminderStore,
+                    onOpenSettings: {},
+                    onClosePopover: {},
+                    onQuit: {},
+                    fixedNow: now
+                )
+            )
+            .preferredColorScheme(dark ? .dark : .light)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.controlActiveState, .key)
+        )
+        .fixedSize()
+    }
+}
+
 private struct PopoverScreenshotScene: View {
     let settings: Settings
     let store: CalendarStore
@@ -407,6 +673,7 @@ private struct PopoverScreenshotScene: View {
                 SeamlessMenuBarStrip(settings: settings, now: now, highlightKalo: true)
 
                 PopoverChromeView(
+                    settings: settings,
                     cornerRadius: PopoverChromeMetrics.cornerRadius,
                     shadowPadding: PopoverChromeMetrics.shadowPadding,
                     content: AnyView(
@@ -430,6 +697,49 @@ private struct PopoverScreenshotScene: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct StyleComparisonScene: View {
+    let settings: Settings
+    let store: CalendarStore
+    let reminderStore: ReminderStore
+    let now: Date
+    let dark: Bool
+
+    var body: some View {
+        ZStack {
+            if dark {
+                LinearGradient(
+                    colors: [Color(hex: 0x232326), Color(hex: 0x121214)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            } else {
+                LinearGradient(
+                    colors: [Color(hex: 0xF4F7FB), Color(hex: 0xDCE4EF)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
+
+            PopoverChromeView(
+                settings: settings,
+                cornerRadius: PopoverChromeMetrics.cornerRadius,
+                shadowPadding: PopoverChromeMetrics.shadowPadding,
+                content: AnyView(
+                    PopoverView(
+                        settings: settings,
+                        store: store,
+                        reminderStore: reminderStore,
+                        onOpenSettings: {},
+                        onClosePopover: {},
+                        onQuit: {},
+                        fixedNow: now
+                    )
+                )
+            )
+        }
     }
 }
 

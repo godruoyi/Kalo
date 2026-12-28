@@ -1511,6 +1511,14 @@ struct SettingsView: View {
 
                 SettingsRowDivider()
                 SettingRow(
+                    label: L.t("Popover Style"),
+                    description: L.t("Choose the visual style of the calendar popover.")
+                ) {
+                    PopoverStyleSelector(selection: $settings.popoverStyle)
+                }
+
+                SettingsRowDivider()
+                SettingRow(
                     label: L.t("Language"),
                     description: L.t("Updates interface text and date formatting immediately.")
                 ) {

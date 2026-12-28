@@ -18,19 +18,42 @@ struct PopoverChromeShape: Shape {
 
 /// Wraps the popover content in the custom chrome and reserves transparent margin for the shadow.
 struct PopoverChromeView<Content: View>: View {
+    @ObservedObject var settings: Settings
     let cornerRadius: CGFloat
     let shadowPadding: CGFloat
     let content: Content
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        let isSoft = settings.popoverStyle == .soft
+        let isDark = colorScheme == .dark
+        let radius = isSoft ? SoftDesign.cornerRadius : cornerRadius
         ZStack(alignment: .top) {
-            PopoverChromeShape(cornerRadius: cornerRadius)
-                .fill(Design.popoverBackground)
-                .overlay(
-                    PopoverChromeShape(cornerRadius: cornerRadius)
-                        .stroke(Design.popoverHairline, lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.22), radius: 10, x: 0, y: 4)
+            if isSoft {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(SoftDesign.chromeGradient(isDark: isDark))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(SoftDesign.chromeBorderGradient(isDark: isDark), lineWidth: 0.75)
+                    )
+                    // Tight downward drop shadow strictly within shadowPadding so no gray band
+                    // appears on the left or right edges when opened from the menu bar.
+                    .shadow(
+                        color: Color.black.opacity(isDark ? 0.38 : 0.15),
+                        radius: 7,
+                        x: 0,
+                        y: 4
+                    )
+            } else {
+                PopoverChromeShape(cornerRadius: radius)
+                    .fill(Design.popoverBackground)
+                    .overlay(
+                        PopoverChromeShape(cornerRadius: radius)
+                            .stroke(Design.popoverHairline, lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.22), radius: 10, x: 0, y: 4)
+            }
 
             content
                 .fixedSize(horizontal: false, vertical: true)
@@ -65,8 +88,9 @@ final class PopoverHostingController<Content: View>: NSHostingController<Content
         pendingSize = size
         guard !isReportScheduled else { return }
         isReportScheduled = true
-        // Coalesce rapid layout changes and defer resizing until after the layout pass.
-        Task { @MainActor [weak self] in
+        // Never mutate NSWindow.frame re-entrantly inside viewDidLayout(); coalesce and apply
+        // right after the current layout pass using the stored menu-bar top anchor.
+        DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.isReportScheduled = false
             self.onPreferredSizeChange?(self.pendingSize)
@@ -171,6 +195,10 @@ final class PopoverPanelController {
     private let panel: PopoverPanel
     private let hostingController: PopoverHostingController<PopoverChromeView<AnyView>>
     private var escapeMonitor: Any?
+    /// Exact menu-bar-anchored origin recorded on `show(relativeTo:)` so height changes
+    /// (e.g. Week/Month toggle) always keep the top edge locked at the same screen Y.
+    private var anchoredTopY: CGFloat?
+    private var anchoredMinX: CGFloat?
 
     /// Invoked when the panel asks to close (e.g. Escape pressed).
     var onRequestClose: (() -> Void)?
@@ -181,6 +209,7 @@ final class PopoverPanelController {
         panel = PopoverPanel()
         hostingController = PopoverHostingController(
             rootView: PopoverChromeView(
+                settings: Settings.shared,
                 cornerRadius: PopoverChromeMetrics.cornerRadius,
                 shadowPadding: PopoverChromeMetrics.shadowPadding,
                 content: AnyView(content())
@@ -230,7 +259,11 @@ final class PopoverPanelController {
 
         // Hang the panel just below the menu bar, like a system menu bar menu.
         let bodyTopY = anchor.minY - PopoverChromeMetrics.menuBarGap
-        let originY = (bodyTopY + PopoverChromeMetrics.shadowPadding - size.height).rounded()
+        let topY = (bodyTopY + PopoverChromeMetrics.shadowPadding).rounded()
+        let originY = topY - size.height
+
+        anchoredMinX = originX
+        anchoredTopY = topY
 
         panel.setFrame(
             NSRect(x: originX, y: originY, width: size.width, height: size.height),
@@ -247,14 +280,26 @@ final class PopoverPanelController {
         }
     }
 
-    /// Follows SwiftUI content height changes (date switching, event list, update banner) while
-    /// keeping the panel anchored under the menu bar item.
+    /// Follows SwiftUI content height changes (Week/Month toggle, date switching, event list,
+    /// update banner) while keeping the panel's top edge strictly locked under the menu bar.
     private func resizePanel(preferredSize: CGSize) {
         let chromeHeight = PopoverChromeMetrics.shadowPadding * 2
         let contentHeight = max(0, preferredSize.height - chromeHeight)
         guard panel.isVisible, contentHeight > 0 else { return }
-        let newFrame = PopoverChromeMetrics.resizedFrame(current: panel.frame, contentHeight: contentHeight)
-        guard abs(panel.frame.height - newFrame.height) > 0.5 else { return }
+
+        let targetHeight = PopoverChromeMetrics.panelHeight(contentHeight: contentHeight)
+        let targetX = anchoredMinX ?? panel.frame.minX
+        let targetTopY = anchoredTopY ?? panel.frame.maxY
+        let newFrame = NSRect(
+            x: targetX,
+            y: targetTopY - targetHeight,
+            width: panel.frame.width,
+            height: targetHeight
+        )
+        guard abs(panel.frame.height - newFrame.height) > 0.5
+                || abs(panel.frame.minY - newFrame.minY) > 0.5
+                || abs(panel.frame.maxY - newFrame.maxY) > 0.5
+        else { return }
         panel.setFrame(newFrame, display: true)
     }
 
