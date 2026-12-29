@@ -478,12 +478,16 @@ struct ClassicPopoverView: View {
         let isEmptyAll = calendarReady && dayEvents.isEmpty && dayReminders.isEmpty && undated.isEmpty
 
         return VStack(alignment: .leading, spacing: 0) {
-            // Selected Day Subheader + Native Group Dropdown Menu
-            HStack(spacing: 6) {
-                Text(selectedDateHeading(for: store.selectedDate))
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Design.popoverSecondaryText)
-                    .lineLimit(1)
+            // Selected Day Subheader (or Holiday Strip when present) + Group Dropdown Menu
+            HStack(alignment: .center, spacing: 6) {
+                if !selectedDayHolidays.isEmpty {
+                    selectedDayHolidayStrip(selectedDayHolidays)
+                } else {
+                    Text(selectedDateHeading(for: store.selectedDate))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Design.popoverSecondaryText)
+                        .lineLimit(1)
+                }
 
                 Spacer(minLength: 4)
 
@@ -509,13 +513,7 @@ struct ClassicPopoverView: View {
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
-            .padding(.bottom, selectedDayHolidays.isEmpty ? 6 : 4)
-
-            if !selectedDayHolidays.isEmpty {
-                selectedDayHolidayStrip(selectedDayHolidays)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-            }
+            .padding(.bottom, 7)
 
             if !calendarReady {
                 permissionCard
@@ -524,16 +522,32 @@ struct ClassicPopoverView: View {
             }
 
             if isEmptyAll {
-                VStack(spacing: 3) {
-                    Text(isRemindersActive ? L.t("No Events or Reminders") : L.t("No Events"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Design.popoverSecondaryText)
-                    Text(L.t("Enjoy your free day"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Design.popoverAuxiliaryText)
+                classicGroupedTray {
+                    HStack(spacing: 9) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(Design.popoverAuxiliaryText)
+                            .frame(width: 20)
+
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(
+                                isRemindersActive
+                                    ? L.t("No Events or Reminders") : L.t("No Events")
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Design.popoverSecondaryText)
+                            Text(L.t("Enjoy your free day"))
+                                .font(.system(size: 10))
+                                .foregroundStyle(Design.popoverAuxiliaryText)
+                        }
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
             } else if !dayEvents.isEmpty || !dayReminders.isEmpty || !undated.isEmpty {
                 let isGrouped = settings.eventListStyle == .grouped
                 let scrollHeight: CGFloat = isGrouped ? 214 : 224
