@@ -65,15 +65,23 @@ struct SoftPopoverView: View {
                 upNextBanner(upNext)
             }
 
+            let hasWorldClocks = settings.showWorldClocks && !settings.worldClocks.isEmpty
+            let hasLowerSections =
+                settings.showEventsInPopover || hasWorldClocks
+                || updater.state.availableUpdate != nil
+
             calendarSection
                 .padding(.horizontal, 12)
                 .padding(.top, 11)
-                .padding(.bottom, 4)
+                .padding(.bottom, hasLowerSections ? 4 : 12)
 
-            eventsSection
+            if settings.showEventsInPopover {
+                eventsSection
+            }
 
-            if settings.showWorldClocks && !settings.worldClocks.isEmpty {
+            if hasWorldClocks {
                 worldClocksSection
+                    .padding(.top, settings.showEventsInPopover ? 0 : 8)
             }
 
             if updater.state.availableUpdate != nil {
@@ -107,17 +115,17 @@ struct SoftPopoverView: View {
     // MARK: - Up Next Banner
 
     private func upNextBanner(_ event: CalendarEventItem) -> some View {
-        let isNow = event.startDate <= now && event.endDate > now
+        let isNow = event.isHappeningNow(at: now)
         return HStack(spacing: 8) {
             Circle()
-                .fill(isNow ? Design.liveTextGreen : SoftDesign.accent)
+                .fill(SoftDesign.accent)
                 .frame(width: 7, height: 7)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 HStack(spacing: 5) {
                     Text(isNow ? L.t("Happening Now") : L.t("Up Next"))
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(isNow ? Design.liveTextGreen : SoftDesign.accent)
+                        .foregroundStyle(SoftDesign.accent)
                     Text(relativeTimeLabel(for: event))
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(SoftDesign.secondaryText)
@@ -136,7 +144,7 @@ struct SoftPopoverView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8.5)
-        .background((isNow ? Design.liveActionGreen : SoftDesign.accentFill).opacity(0.10))
+        .background(SoftDesign.accentFill.opacity(isNow ? 0.12 : 0.08))
     }
 
     // MARK: - Calendar Month / Week Grid
@@ -367,8 +375,8 @@ struct SoftPopoverView: View {
     private func softJoinButton(_ link: MeetingLink, isNow: Bool) -> some View {
         let liveGradient = LinearGradient(
             colors: isDark
-                ? [Color(hex: 0x2EB864), Color(hex: 0x1D8B48)]
-                : [Color(hex: 0x34C769), Color(hex: 0x22A352)],
+                ? [Color(hex: 0xFF834F), Color(hex: 0xE65E2B)]
+                : [Color(hex: 0xF37043), Color(hex: 0xDC5328)],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
@@ -664,11 +672,15 @@ struct SoftPopoverView: View {
             calendarReady && dayEvents.isEmpty && dayReminders.isEmpty && undated.isEmpty
 
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Text(selectedDateHeading(for: store.selectedDate))
-                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(SoftDesign.secondaryText)
-                    .lineLimit(1)
+            HStack(alignment: .center, spacing: 6) {
+                if !selectedDayHolidays.isEmpty {
+                    selectedDayHolidayStrip(selectedDayHolidays)
+                } else {
+                    Text(selectedDateHeading(for: store.selectedDate))
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(SoftDesign.secondaryText)
+                        .lineLimit(1)
+                }
 
                 Spacer(minLength: 4)
 
@@ -685,14 +697,8 @@ struct SoftPopoverView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, selectedDayHolidays.isEmpty ? 7 : 6)
-
-            if !selectedDayHolidays.isEmpty {
-                selectedDayHolidayStrip(selectedDayHolidays)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-            }
+            .padding(.top, 9)
+            .padding(.bottom, 8)
 
             if !calendarReady {
                 permissionCard
@@ -701,35 +707,79 @@ struct SoftPopoverView: View {
             }
 
             if isEmptyAll {
-                VStack(spacing: 3) {
-                    Text(isRemindersActive ? L.t("No Events or Reminders") : L.t("No Events"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(SoftDesign.secondaryText)
-                    Text(L.t("Enjoy your free day"))
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(SoftDesign.tertiaryText)
+                SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                    VStack(spacing: 6) {
+                        Image(systemName: "sun.max.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SoftDesign.accent.opacity(0.9))
+                            .frame(width: 28, height: 28)
+                            .background(SoftRaisedBackground(cornerRadius: 14, level: .compact))
+
+                        VStack(spacing: 2) {
+                            Text(
+                                isRemindersActive
+                                    ? L.t("No Events or Reminders") : L.t("No Events")
+                            )
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(SoftDesign.primaryText.opacity(0.86))
+                            Text(L.t("Enjoy your free day"))
+                                .font(.system(size: 10.5, design: .rounded))
+                                .foregroundStyle(SoftDesign.tertiaryText)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
             } else if !dayEvents.isEmpty || !dayReminders.isEmpty || !undated.isEmpty {
-                let agendaBody = agendaListContent(
-                    dayEvents: dayEvents,
-                    dayReminders: dayReminders,
-                    undated: undated
-                )
-                if needsScroll {
+                let isGrouped = settings.eventListStyle == .grouped
+                let scrollHeight: CGFloat = isGrouped ? 224 : 242
+                let isSingleTray =
+                    isGrouped
+                    && ((settings.remindersLayout == .merged && undated.isEmpty)
+                        || (settings.remindersLayout == .separate && dayReminders.isEmpty
+                            && undated.isEmpty))
+
+                if needsScroll && isSingleTray {
+                    SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            singleTrayRows(dayEvents: dayEvents, dayReminders: dayReminders)
+                                .background(ScrollViewScrollerHider())
+                        }
+                        .scrollIndicators(.never)
+                        .frame(height: scrollHeight)
+                        .clipShape(
+                            RoundedRectangle(
+                                cornerRadius: SoftDesign.cardRadius, style: .continuous))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                } else if needsScroll {
+                    let agendaBody = agendaListContent(
+                        dayEvents: dayEvents,
+                        dayReminders: dayReminders,
+                        undated: undated
+                    )
                     ScrollView(.vertical, showsIndicators: false) {
                         agendaBody
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 10)
                             .background(ScrollViewScrollerHider())
                     }
                     .scrollIndicators(.never)
-                    .frame(height: 292)
+                    .frame(height: scrollHeight)
+                    .clipShape(
+                        RoundedRectangle(
+                            cornerRadius: SoftDesign.cardRadius, style: .continuous))
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
                 } else {
-                    agendaBody
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 10)
+                    agendaListContent(
+                        dayEvents: dayEvents,
+                        dayReminders: dayReminders,
+                        undated: undated
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
                 }
             }
 
@@ -741,13 +791,23 @@ struct SoftPopoverView: View {
         }
     }
 
+    private var agendaRowDivider: some View {
+        Rectangle()
+            .fill(
+                isDark
+                    ? Color.white.opacity(0.06)
+                    : SoftDesign.lightDeepShadowTint.opacity(0.28)
+            )
+            .frame(height: 0.75)
+            .padding(.horizontal, 9.5)
+    }
+
     @ViewBuilder
-    private func agendaListContent(
+    private func singleTrayRows(
         dayEvents: [CalendarEventItem],
-        dayReminders: [ReminderItem],
-        undated: [ReminderItem]
+        dayReminders: [ReminderItem]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6.5) {
+        VStack(alignment: .leading, spacing: 0) {
             if settings.remindersLayout == .merged {
                 let merged = ReminderOrganizer.mergeTimeline(
                     events: dayEvents,
@@ -755,7 +815,10 @@ struct SoftPopoverView: View {
                     calendar: calendar,
                     today: now
                 )
-                ForEach(merged) { entry in
+                ForEach(Array(merged.enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 {
+                        agendaRowDivider
+                    }
                     switch entry {
                     case .event(let event):
                         eventRow(event)
@@ -764,8 +827,96 @@ struct SoftPopoverView: View {
                     }
                 }
             } else {
-                ForEach(dayEvents) { event in
+                ForEach(Array(dayEvents.enumerated()), id: \.element.id) { index, event in
+                    if index > 0 {
+                        agendaRowDivider
+                    }
                     eventRow(event)
+                }
+            }
+        }
+    }
+
+    private func softEventCard(_ event: CalendarEventItem) -> some View {
+        let isNow = event.isHappeningNow(at: now)
+        return SoftInsetSurface(
+            cornerRadius: SoftDesign.cardRadius,
+            depth: .medium,
+            tint: isNow ? SoftDesign.accent.opacity(isDark ? 0.07 : 0.05) : nil
+        ) {
+            eventRow(event, showRowTint: false)
+        }
+    }
+
+    private func softReminderCard(_ item: ReminderItem) -> some View {
+        SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+            reminderRow(item)
+        }
+    }
+
+    @ViewBuilder
+    private func agendaListContent(
+        dayEvents: [CalendarEventItem],
+        dayReminders: [ReminderItem],
+        undated: [ReminderItem]
+    ) -> some View {
+        let isGrouped = settings.eventListStyle == .grouped
+        VStack(alignment: .leading, spacing: isGrouped ? 8 : 6.5) {
+            if settings.remindersLayout == .merged {
+                let merged = ReminderOrganizer.mergeTimeline(
+                    events: dayEvents,
+                    reminders: dayReminders,
+                    calendar: calendar,
+                    today: now
+                )
+                if !merged.isEmpty {
+                    if isGrouped {
+                        SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(merged.enumerated()), id: \.element.id) { index, entry in
+                                    if index > 0 {
+                                        agendaRowDivider
+                                    }
+                                    switch entry {
+                                    case .event(let event):
+                                        eventRow(event)
+                                    case .reminder(let reminder):
+                                        reminderRow(reminder)
+                                    }
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: SoftDesign.cardRadius, style: .continuous))
+                        }
+                    } else {
+                        ForEach(merged) { entry in
+                            switch entry {
+                            case .event(let event):
+                                softEventCard(event)
+                            case .reminder(let reminder):
+                                softReminderCard(reminder)
+                            }
+                        }
+                    }
+                }
+            } else {
+                if !dayEvents.isEmpty {
+                    if isGrouped {
+                        SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(dayEvents.enumerated()), id: \.element.id) { index, event in
+                                    if index > 0 {
+                                        agendaRowDivider
+                                    }
+                                    eventRow(event)
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: SoftDesign.cardRadius, style: .continuous))
+                        }
+                    } else {
+                        ForEach(dayEvents) { event in
+                            softEventCard(event)
+                        }
+                    }
                 }
 
                 if !dayReminders.isEmpty {
@@ -774,11 +925,25 @@ struct SoftPopoverView: View {
                         count: dayReminders.count,
                         isCollapsed: $isRemindersCollapsed
                     )
-                    .padding(.top, dayEvents.isEmpty ? 0 : 4)
+                    .padding(.top, dayEvents.isEmpty ? 0 : 2)
 
                     if !isRemindersCollapsed {
-                        ForEach(dayReminders) { reminder in
-                            reminderRow(reminder)
+                        if isGrouped {
+                            SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ForEach(Array(dayReminders.enumerated()), id: \.element.id) { index, reminder in
+                                        if index > 0 {
+                                            agendaRowDivider
+                                        }
+                                        reminderRow(reminder)
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: SoftDesign.cardRadius, style: .continuous))
+                            }
+                        } else {
+                            ForEach(dayReminders) { reminder in
+                                softReminderCard(reminder)
+                            }
                         }
                     }
                 }
@@ -790,11 +955,25 @@ struct SoftPopoverView: View {
                     count: undated.count,
                     isCollapsed: $isUndatedCollapsed
                 )
-                .padding(.top, (dayEvents.isEmpty && dayReminders.isEmpty) ? 0 : 4)
+                .padding(.top, (dayEvents.isEmpty && dayReminders.isEmpty) ? 0 : 2)
 
                 if !isUndatedCollapsed {
-                    ForEach(undated) { reminder in
-                        reminderRow(reminder)
+                    if isGrouped {
+                        SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(undated.enumerated()), id: \.element.id) { index, reminder in
+                                    if index > 0 {
+                                        agendaRowDivider
+                                    }
+                                    reminderRow(reminder)
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: SoftDesign.cardRadius, style: .continuous))
+                        }
+                    } else {
+                        ForEach(undated) { reminder in
+                            softReminderCard(reminder)
+                        }
                     }
                 }
             }
@@ -851,9 +1030,8 @@ struct SoftPopoverView: View {
             !visuallyCompleted && ReminderOrganizer.isOverdue(item, now: now, calendar: calendar)
         let accent = Design.readableEventColor(item.listColor)
 
-        return SoftInsetSurface(cornerRadius: SoftDesign.cardRadius) {
-            VStack(alignment: .leading, spacing: 6.5) {
-                HStack(alignment: .center, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 6.5) {
+            HStack(alignment: .center, spacing: 7) {
                     Button {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             reminderStore.toggleCompletion(item)
@@ -1012,11 +1190,10 @@ struct SoftPopoverView: View {
                     .padding(.leading, 27)
                     .padding(.top, 2)
                 }
-            }
-            .padding(.horizontal, 7.5)
-            .padding(.vertical, 6)
-            .opacity(visuallyCompleted ? 0.62 : 1)
         }
+        .padding(.horizontal, 9.5)
+        .padding(.vertical, 7)
+        .opacity(visuallyCompleted ? 0.62 : 1)
     }
 
     private var remindersConnectBar: some View {
@@ -1139,20 +1316,22 @@ struct SoftPopoverView: View {
         } label: {
             HStack(spacing: 3.5) {
                 Text(activeGroupLabel)
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
             }
-            .foregroundStyle(isGroupFiltered ? SoftDesign.accent : SoftDesign.secondaryText)
+            .foregroundStyle(
+                isGroupFiltered ? SoftDesign.accent : SoftDesign.primaryText.opacity(0.85)
+            )
             .contentShape(Rectangle())
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(SoftRaisedBackground(cornerRadius: 9, level: .compact))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3.5)
+        .background(SoftRaisedBackground(cornerRadius: 11, level: .standard))
         .help(L.t("Filter Calendars"))
     }
 
@@ -1214,22 +1393,20 @@ struct SoftPopoverView: View {
         }
     }
 
-    private func eventRow(_ event: CalendarEventItem) -> some View {
+    private func eventRow(_ event: CalendarEventItem, showRowTint: Bool = true) -> some View {
         let isExpanded = expandedEventID == event.id
-        let isNow = !event.isAllDay && event.startDate <= now && event.endDate > now
-        let isPast = !event.isAllDay && event.endDate <= now
+        let isNow = event.isHappeningNow(at: now)
+        let isPast =
+            calendar.isDate(store.selectedDate, inSameDayAs: now)
+            && !event.isAllDay
+            && event.endDate <= now
 
-        return SoftInsetSurface(
-            cornerRadius: SoftDesign.cardRadius,
-            depth: .medium,
-            tint: isNow ? Design.liveActionGreen.opacity(isDark ? 0.13 : 0.08) : nil
-        ) {
-            VStack(alignment: .leading, spacing: 6.5) {
-                HStack(alignment: .center, spacing: 7) {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Design.readableEventColor(event.calendarColor))
-                        .frame(width: 3, height: 28)
-                        .opacity(isPast ? 0.55 : 1)
+        return VStack(alignment: .leading, spacing: 6.5) {
+            HStack(alignment: .center, spacing: 8) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Design.readableEventColor(event.calendarColor))
+                    .frame(width: 3, height: 26)
+                    .opacity(isPast ? 0.55 : 1)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(event.title)
@@ -1249,10 +1426,10 @@ struct SoftPopoverView: View {
                             if isNow {
                                 Text(L.t("Now"))
                                     .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(SoftDesign.accentForeground)
                                     .padding(.horizontal, 4.5)
                                     .padding(.vertical, 0.5)
-                                    .background(Design.liveActionGreen, in: Capsule())
+                                    .background(SoftDesign.accentFill, in: Capsule())
                             } else if !event.isAllDay && !isPast
                                 && calendar.isDateInToday(event.startDate)
                             {
@@ -1363,10 +1540,12 @@ struct SoftPopoverView: View {
                     .padding(.leading, 10)
                     .padding(.top, 2)
                 }
-            }
-            .padding(.horizontal, 7.5)
-            .padding(.vertical, 6)
         }
+        .padding(.horizontal, 9.5)
+        .padding(.vertical, 7.5)
+        .background(
+            showRowTint && isNow ? SoftDesign.accent.opacity(isDark ? 0.08 : 0.06) : Color.clear
+        )
     }
 
     // MARK: - Vertical World Clocks
@@ -1467,92 +1646,115 @@ struct SoftPopoverView: View {
     private var updateBannerSection: some View {
         switch updater.state {
         case .available(let info):
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(SoftDesign.accent)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L.t("Update Available"))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(SoftDesign.primaryText)
-                    Text("v\(info.version)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(SoftDesign.secondaryText)
-                }
-                Spacer(minLength: 4)
-                softActionButton(L.t("Update"), prominent: true) {
-                    onClosePopover()
-                    UpdateWindowController.shared.show(info)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(SoftDesign.accent.opacity(0.08))
+            SoftInsetSurface(
+                cornerRadius: SoftDesign.cardRadius,
+                depth: .medium,
+                tint: SoftDesign.accent.opacity(isDark ? 0.08 : 0.05)
+            ) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(SoftDesign.accent)
+                        .frame(width: 24, height: 24)
+                        .background(SoftRaisedBackground(cornerRadius: 12, level: .compact))
 
-        case .downloading(let info, let progress):
-            Button {
-                onClosePopover()
-                UpdateWindowController.shared.show(info)
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(L.f("Downloading v%@…", info.version))
-                            .font(.system(size: 10.5, weight: .medium))
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(L.t("Update Available"))
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(SoftDesign.primaryText)
-                        Spacer()
-                        Text("\(Int(progress * 100))%")
+                        Text("v\(info.version)")
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(SoftDesign.secondaryText)
                     }
-                    ProgressView(value: progress)
-                        .progressViewStyle(.linear)
+                    Spacer(minLength: 4)
+                    softActionButton(L.t("Update"), prominent: true) {
+                        onClosePopover()
+                        UpdateWindowController.shared.show(info)
+                    }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 9.5)
                 .padding(.vertical, 8)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .withoutFocusRing()
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+
+        case .downloading(let info, let progress):
+            SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                Button {
+                    onClosePopover()
+                    UpdateWindowController.shared.show(info)
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(L.f("Downloading v%@…", info.version))
+                                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(SoftDesign.primaryText)
+                            Spacer()
+                            Text("\(Int(progress * 100))%")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(SoftDesign.secondaryText)
+                        }
+                        ProgressView(value: progress)
+                            .progressViewStyle(.linear)
+                            .tint(SoftDesign.accent)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8.5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .withoutFocusRing()
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
 
         case .verifying(let info):
-            Button {
-                onClosePopover()
-                UpdateWindowController.shared.show(info)
-            } label: {
-                HStack(spacing: 7) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(L.f("Verifying v%@…", info.version))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(SoftDesign.secondaryText)
-                    Spacer()
+            SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                Button {
+                    onClosePopover()
+                    UpdateWindowController.shared.show(info)
+                } label: {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(L.f("Verifying v%@…", info.version))
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(SoftDesign.secondaryText)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8.5)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .withoutFocusRing()
             }
-            .buttonStyle(.plain)
-            .withoutFocusRing()
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
 
         case .installing(let info):
-            Button {
-                onClosePopover()
-                UpdateWindowController.shared.show(info)
-            } label: {
-                HStack(spacing: 7) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(L.f("Installing v%@…", info.version))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(SoftDesign.secondaryText)
-                    Spacer()
+            SoftInsetSurface(cornerRadius: SoftDesign.cardRadius, depth: .medium) {
+                Button {
+                    onClosePopover()
+                    UpdateWindowController.shared.show(info)
+                } label: {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(L.f("Installing v%@…", info.version))
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(SoftDesign.secondaryText)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8.5)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .withoutFocusRing()
             }
-            .buttonStyle(.plain)
-            .withoutFocusRing()
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
 
         default:
             EmptyView()
@@ -1655,12 +1857,12 @@ struct SoftPopoverView: View {
     }
 
     private func timeRangeText(for event: CalendarEventItem) -> String {
-        if event.isAllDay {
-            return L.t("All-day")
-        }
-        let f = PopoverFormatCache.timeFormatter(
-            locale: locale, calendar: calendar, use24h: settings.use24HourClock, timeZone: .current)
-        return "\(f.string(from: event.startDate)) – \(f.string(from: event.endDate))"
+        PopoverFormatCache.eventTimeRange(
+            for: event,
+            locale: locale,
+            calendar: calendar,
+            use24h: settings.use24HourClock
+        )
     }
 
     private func relativeTimeLabel(for event: CalendarEventItem) -> String {

@@ -78,6 +78,7 @@ enum SelfTest {
         testPopoverStyle()
         testMeetingReminderPolicy()
         testReminderOrganizer()
+        testEventTimeRangeAndLiveStatus()
         testUpdater()
 
         testPropertyMenuBarFormatting()
@@ -2783,6 +2784,91 @@ enum SelfTest {
         expect(
             mixedIndicators.map(\.kind) == [.event, .event, .reminder],
             "Day indicators reserve a slot for reminder ring alongside events"
+        )
+    }
+
+    private static func testEventTimeRangeAndLiveStatus() {
+        var cal = Calendar(identifier: .gregorian)
+        let tz = TimeZone(secondsFromGMT: 8 * 3600)!
+        cal.timeZone = tz
+        let enLocale = Locale(identifier: "en_US")
+
+        func localDate(_ year: Int, _ month: Int, _ day: Int, hour: Int, minute: Int = 0) -> Date {
+            cal.date(from: DateComponents(
+                timeZone: tz, year: year, month: month, day: day, hour: hour, minute: minute
+            ))!
+        }
+
+        func makeEvent(id: String, start: Date, end: Date, allDay: Bool = false) -> CalendarEventItem {
+            CalendarEventItem(
+                id: id,
+                eventIdentifier: id,
+                title: id,
+                startDate: start,
+                endDate: end,
+                isAllDay: allDay,
+                calendarID: "c1",
+                calendarTitle: "Work",
+                calendarColor: .systemBlue,
+                location: nil,
+                notes: nil,
+                url: nil,
+                attendeeCount: 0,
+                isDeclined: false,
+                meetingLink: nil,
+                isSample: false
+            )
+        }
+
+        let now = localDate(2026, 12, 29, hour: 11, minute: 30)
+
+        // Normal 1-hour meeting happening right now
+        let meeting = makeEvent(
+            id: "meeting",
+            start: localDate(2026, 12, 29, hour: 11, minute: 0),
+            end: localDate(2026, 12, 29, hour: 12, minute: 0)
+        )
+        expect(!meeting.isMultiDaySpan, "Normal 1-hour meeting is not a multi-day span")
+        expect(meeting.isHappeningNow(at: now), "Normal meeting overlapping now is happening now")
+        expectEqual(
+            MainActor.assumeIsolated {
+                PopoverFormatCache.eventTimeRange(for: meeting, locale: enLocale, calendar: cal, use24h: true, timeZone: tz)
+            },
+            "11:00 – 12:00",
+            "Same-day timed event formats as HH:mm – HH:mm"
+        )
+
+        // Cross-timezone 24h Out-of-Office block (Dec 28 13:00 – Dec 29 13:00 UTC+8)
+        let ooo = makeEvent(
+            id: "ooo",
+            start: localDate(2026, 12, 28, hour: 13, minute: 0),
+            end: localDate(2026, 12, 29, hour: 13, minute: 0)
+        )
+        expect(ooo.isMultiDaySpan, "24-hour timed OOO is classified as a multi-day span")
+        expect(!ooo.isHappeningNow(at: now), "24-hour timed OOO does not trigger Now badge")
+        expectEqual(
+            MainActor.assumeIsolated {
+                PopoverFormatCache.eventTimeRange(for: ooo, locale: enLocale, calendar: cal, use24h: true, timeZone: tz)
+            },
+            "12/28 13:00 – 12/29 13:00",
+            "Multi-day timed event includes M/d dates so it never renders as ambiguous 13:00 – 13:00"
+        )
+
+        // All-day event
+        let allDay = makeEvent(
+            id: "allday",
+            start: localDate(2026, 12, 29, hour: 0),
+            end: localDate(2026, 12, 30, hour: 0),
+            allDay: true
+        )
+        expect(!allDay.isMultiDaySpan, "All-day event is not a timed multi-day span")
+        expect(!allDay.isHappeningNow(at: now), "All-day event does not trigger Now badge")
+        expectEqual(
+            MainActor.assumeIsolated {
+                PopoverFormatCache.eventTimeRange(for: allDay, locale: enLocale, calendar: cal, use24h: true, timeZone: tz)
+            },
+            L.t("All-day"),
+            "All-day event renders localized All-day label"
         )
     }
 

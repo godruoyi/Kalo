@@ -28,9 +28,19 @@ struct CalendarEventItem: Identifiable, Equatable {
     let meetingLink: MeetingLink?
     let isSample: Bool
 
+    /// True for multi-day timed events spanning 23+ hours (including 23h DST spring-forward
+    /// full-day blocks), such as cross-timezone Out-of-Office events stored as timed midnight-to-midnight
+    /// ranges rather than `isAllDay`.
+    var isMultiDaySpan: Bool {
+        !isAllDay && endDate.timeIntervalSince(startDate) >= 23 * 3600
+    }
+
+    func isHappeningNow(at referenceDate: Date = Date()) -> Bool {
+        !isAllDay && !isMultiDaySpan && startDate <= referenceDate && endDate > referenceDate
+    }
+
     var isHappeningNow: Bool {
-        let now = Date()
-        return !isAllDay && startDate <= now && endDate > now
+        isHappeningNow(at: Date())
     }
 
     var isPast: Bool {
@@ -448,6 +458,7 @@ final class CalendarStore: ObservableObject {
 
         let candidates: [CalendarEventItem] = events.compactMap { ev in
             if ev.isAllDay { return nil }
+            if ev.endDate.timeIntervalSince(ev.startDate) >= 23 * 3600 { return nil }
             let declined = isCurrentUserDeclined(ev)
             if declined && !showDeclined { return nil }
             guard ev.endDate > now && ev.startDate <= windowEnd else { return nil }
@@ -648,7 +659,7 @@ final class CalendarStore: ObservableObject {
             grouped[k] = Self.sortEvents(v)
         }
         monthEventsByDayKey = grouped
-        upNextEvent = items.first(where: { !$0.isAllDay && $0.endDate > now })
+        upNextEvent = items.first(where: { !$0.isAllDay && !$0.isMultiDaySpan && $0.endDate > now })
     }
 
     #if KALO_DEV

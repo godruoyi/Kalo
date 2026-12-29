@@ -620,4 +620,12 @@ let zhTable: [String: String] = [
     "Gandhi": "甘地诞辰",
     "UAE National Day": "阿联酋国庆日",
     "UAE Nat.": "阿国庆",
+
+    // Popover Sections & Event List Style
+    "Popover Sections": "弹窗内容",
+    "Show Events in Popover": "在弹窗中显示日程",
+    "Displays the selected day's events below the calendar.": "在日历下方显示选中日期的日程事件。",
+    "Event List Style": "日程展示方式",
+    "Grouped": "合并面板",
+    "Cards": "独立卡片",
 ]

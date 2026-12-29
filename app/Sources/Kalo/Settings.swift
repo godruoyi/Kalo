@@ -65,6 +65,20 @@ enum PopoverStyle: String, CaseIterable, Identifiable {
     }
 }
 
+enum EventListStyle: String, CaseIterable, Identifiable {
+    case grouped
+    case cards
+
+    var id: String { rawValue }
+
+    var titleKey: String {
+        switch self {
+        case .grouped: return "Grouped"
+        case .cards: return "Cards"
+        }
+    }
+}
+
 enum ReminderStyle: String, CaseIterable, Identifiable {
     case floatingCard
     case systemNotification
@@ -144,6 +158,8 @@ final class Settings: ObservableObject {
     @Published var showLunarInMenuBar: Bool { didSet { save(showLunarInMenuBar, "showLunarInMenuBar") } }
 
     // MARK: - Calendar Display
+    @Published var showEventsInPopover: Bool { didSet { save(showEventsInPopover, "showEventsInPopover") } }
+    @Published var eventListStyle: EventListStyle { didSet { save(eventListStyle.rawValue, "eventListStyle") } }
     @Published var firstDayOfWeek: FirstDayOfWeekOption { didSet { save(firstDayOfWeek.rawValue, "firstDayOfWeek") } }
     @Published var showCalendarWeekNumbers: Bool { didSet { save(showCalendarWeekNumbers, "showCalendarWeekNumbers") } }
     @Published var showLunarCalendar: Bool { didSet { save(showLunarCalendar, "showLunarCalendar") } }
@@ -261,6 +277,8 @@ final class Settings: ObservableObject {
         self.showLunarInMenuBar = defaults.object(forKey: "showLunarInMenuBar") as? Bool ?? false
 
         let isChineseDefault = (savedLang == "zh-Hans")
+        self.showEventsInPopover = defaults.object(forKey: "showEventsInPopover") as? Bool ?? true
+        self.eventListStyle = EventListStyle(rawValue: defaults.string(forKey: "eventListStyle") ?? "") ?? .grouped
         self.firstDayOfWeek = FirstDayOfWeekOption(rawValue: defaults.integer(forKey: "firstDayOfWeek")) ?? .monday
         self.showCalendarWeekNumbers = defaults.object(forKey: "showCalendarWeekNumbers") as? Bool ?? false
         self.showLunarCalendar = defaults.object(forKey: "showLunarCalendar") as? Bool ?? isChineseDefault

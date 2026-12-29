@@ -61,9 +61,10 @@ struct ClassicPopoverView: View {
                 .padding(.top, 11)
                 .padding(.bottom, 9)
 
-            Divider().opacity(0.8)
-
-            eventsSection
+            if settings.showEventsInPopover {
+                Divider().opacity(0.8)
+                eventsSection
+            }
 
             if settings.showWorldClocks && !settings.worldClocks.isEmpty {
                 Divider().opacity(0.8)
@@ -99,7 +100,7 @@ struct ClassicPopoverView: View {
     // MARK: - Up Next Banner
 
     private func upNextBanner(_ event: CalendarEventItem) -> some View {
-        let isNow = event.startDate <= now && event.endDate > now
+        let isNow = event.isHappeningNow(at: now)
         return HStack(spacing: 8) {
             Circle()
                 .fill(isNow ? Design.liveTextGreen : Design.readableEventColor(event.calendarColor))
@@ -534,24 +535,48 @@ struct ClassicPopoverView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 20)
             } else if !dayEvents.isEmpty || !dayReminders.isEmpty || !undated.isEmpty {
-                let agendaBody = agendaListContent(
-                    dayEvents: dayEvents,
-                    dayReminders: dayReminders,
-                    undated: undated
-                )
-                if needsScroll {
+                let isGrouped = settings.eventListStyle == .grouped
+                let scrollHeight: CGFloat = isGrouped ? 214 : 224
+                let isSingleTray =
+                    isGrouped
+                    && ((settings.remindersLayout == .merged && undated.isEmpty)
+                        || (settings.remindersLayout == .separate && dayReminders.isEmpty
+                            && undated.isEmpty))
+
+                if needsScroll && isSingleTray {
+                    classicGroupedTray {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            classicSingleTrayRows(dayEvents: dayEvents, dayReminders: dayReminders)
+                                .background(ScrollViewScrollerHider())
+                        }
+                        .scrollIndicators(.never)
+                        .frame(height: scrollHeight)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
+                } else if needsScroll {
+                    let agendaBody = agendaListContent(
+                        dayEvents: dayEvents,
+                        dayReminders: dayReminders,
+                        undated: undated
+                    )
                     ScrollView(.vertical, showsIndicators: false) {
                         agendaBody
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 10)
                             .background(ScrollViewScrollerHider())
                     }
                     .scrollIndicators(.never)
-                    .frame(height: 292)
+                    .frame(height: scrollHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
                 } else {
-                    agendaBody
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 10)
+                    agendaListContent(
+                        dayEvents: dayEvents,
+                        dayReminders: dayReminders,
+                        undated: undated
+                    )
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 10)
                 }
             }
 
@@ -563,13 +588,32 @@ struct ClassicPopoverView: View {
         }
     }
 
+    private var classicAgendaDivider: some View {
+        Rectangle()
+            .fill(Design.popoverHairline)
+            .frame(height: 0.75)
+            .padding(.horizontal, 8)
+    }
+
+    private func classicGroupedTray<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Design.popoverCardFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Design.popoverCardStroke, lineWidth: 1)
+            )
+    }
+
     @ViewBuilder
-    private func agendaListContent(
+    private func classicSingleTrayRows(
         dayEvents: [CalendarEventItem],
-        dayReminders: [ReminderItem],
-        undated: [ReminderItem]
+        dayReminders: [ReminderItem]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 0) {
             if settings.remindersLayout == .merged {
                 let merged = ReminderOrganizer.mergeTimeline(
                     events: dayEvents,
@@ -577,17 +621,89 @@ struct ClassicPopoverView: View {
                     calendar: calendar,
                     today: now
                 )
-                ForEach(merged) { entry in
+                ForEach(Array(merged.enumerated()), id: \.element.id) { index, entry in
+                    if index > 0 {
+                        classicAgendaDivider
+                    }
                     switch entry {
                     case .event(let event):
-                        eventRow(event)
+                        eventRow(event, inGroupedContainer: true)
                     case .reminder(let reminder):
-                        reminderRow(reminder)
+                        reminderRow(reminder, inGroupedContainer: true)
                     }
                 }
             } else {
-                ForEach(dayEvents) { event in
-                    eventRow(event)
+                ForEach(Array(dayEvents.enumerated()), id: \.element.id) { index, event in
+                    if index > 0 {
+                        classicAgendaDivider
+                    }
+                    eventRow(event, inGroupedContainer: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func agendaListContent(
+        dayEvents: [CalendarEventItem],
+        dayReminders: [ReminderItem],
+        undated: [ReminderItem]
+    ) -> some View {
+        let isGrouped = settings.eventListStyle == .grouped
+        VStack(alignment: .leading, spacing: isGrouped ? 7 : 5) {
+            if settings.remindersLayout == .merged {
+                let merged = ReminderOrganizer.mergeTimeline(
+                    events: dayEvents,
+                    reminders: dayReminders,
+                    calendar: calendar,
+                    today: now
+                )
+                if !merged.isEmpty {
+                    if isGrouped {
+                        classicGroupedTray {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(merged.enumerated()), id: \.element.id) { index, entry in
+                                    if index > 0 {
+                                        classicAgendaDivider
+                                    }
+                                    switch entry {
+                                    case .event(let event):
+                                        eventRow(event, inGroupedContainer: true)
+                                    case .reminder(let reminder):
+                                        reminderRow(reminder, inGroupedContainer: true)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(merged) { entry in
+                            switch entry {
+                            case .event(let event):
+                                eventRow(event)
+                            case .reminder(let reminder):
+                                reminderRow(reminder)
+                            }
+                        }
+                    }
+                }
+            } else {
+                if !dayEvents.isEmpty {
+                    if isGrouped {
+                        classicGroupedTray {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(dayEvents.enumerated()), id: \.element.id) { index, event in
+                                    if index > 0 {
+                                        classicAgendaDivider
+                                    }
+                                    eventRow(event, inGroupedContainer: true)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(dayEvents) { event in
+                            eventRow(event)
+                        }
+                    }
                 }
 
                 if !dayReminders.isEmpty {
@@ -599,8 +715,21 @@ struct ClassicPopoverView: View {
                     .padding(.top, dayEvents.isEmpty ? 0 : 4)
 
                     if !isRemindersCollapsed {
-                        ForEach(dayReminders) { reminder in
-                            reminderRow(reminder)
+                        if isGrouped {
+                            classicGroupedTray {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ForEach(Array(dayReminders.enumerated()), id: \.element.id) { index, reminder in
+                                        if index > 0 {
+                                            classicAgendaDivider
+                                        }
+                                        reminderRow(reminder, inGroupedContainer: true)
+                                    }
+                                }
+                            }
+                        } else {
+                            ForEach(dayReminders) { reminder in
+                                reminderRow(reminder)
+                            }
                         }
                     }
                 }
@@ -615,8 +744,21 @@ struct ClassicPopoverView: View {
                 .padding(.top, (dayEvents.isEmpty && dayReminders.isEmpty) ? 0 : 4)
 
                 if !isUndatedCollapsed {
-                    ForEach(undated) { reminder in
-                        reminderRow(reminder)
+                    if isGrouped {
+                        classicGroupedTray {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(undated.enumerated()), id: \.element.id) { index, reminder in
+                                    if index > 0 {
+                                        classicAgendaDivider
+                                    }
+                                    reminderRow(reminder, inGroupedContainer: true)
+                                }
+                            }
+                        }
+                    } else {
+                        ForEach(undated) { reminder in
+                            reminderRow(reminder)
+                        }
                     }
                 }
             }
@@ -662,7 +804,7 @@ struct ClassicPopoverView: View {
         .padding(.vertical, 1)
     }
 
-    private func reminderRow(_ item: ReminderItem) -> some View {
+    private func reminderRow(_ item: ReminderItem, inGroupedContainer: Bool = false) -> some View {
         let isExpanded = expandedReminderID == item.id
         let visuallyCompleted = reminderStore.isVisuallyCompleted(item)
         let isPendingHide = reminderStore.pendingCompletionIDs.contains(item.id)
@@ -820,16 +962,26 @@ struct ClassicPopoverView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.horizontal, 7.5)
-        .padding(.vertical, 6)
+        .padding(.horizontal, inGroupedContainer ? 8.5 : 7.5)
+        .padding(.vertical, inGroupedContainer ? 6.5 : 6)
         .opacity(visuallyCompleted ? 0.62 : 1)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isExpanded ? Design.popoverCardHoverFill : Design.popoverCardFill)
+            Group {
+                if inGroupedContainer {
+                    isExpanded ? Design.popoverCardHoverFill : Color.clear
+                } else {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isExpanded ? Design.popoverCardHoverFill : Design.popoverCardFill)
+                }
+            }
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Design.popoverCardStroke, lineWidth: 1)
+            Group {
+                if !inGroupedContainer {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Design.popoverCardStroke, lineWidth: 1)
+                }
+            }
         )
     }
 
@@ -1036,10 +1188,13 @@ struct ClassicPopoverView: View {
         )
     }
 
-    private func eventRow(_ event: CalendarEventItem) -> some View {
+    private func eventRow(_ event: CalendarEventItem, inGroupedContainer: Bool = false) -> some View {
         let isExpanded = expandedEventID == event.id
-        let isNow = !event.isAllDay && event.startDate <= now && event.endDate > now
-        let isPast = !event.isAllDay && event.endDate <= now
+        let isNow = event.isHappeningNow(at: now)
+        let isPast =
+            calendar.isDate(store.selectedDate, inSameDayAs: now)
+            && !event.isAllDay
+            && event.endDate <= now
 
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 7) {
@@ -1169,15 +1324,27 @@ struct ClassicPopoverView: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.horizontal, 7.5)
-        .padding(.vertical, 6)
+        .padding(.horizontal, inGroupedContainer ? 8.5 : 7.5)
+        .padding(.vertical, inGroupedContainer ? 6.5 : 6)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isNow ? Design.liveActionGreen.opacity(0.10) : (isExpanded ? Design.popoverCardHoverFill : Design.popoverCardFill))
+            Group {
+                if inGroupedContainer {
+                    isNow
+                        ? Design.liveActionGreen.opacity(0.10)
+                        : (isExpanded ? Design.popoverCardHoverFill : Color.clear)
+                } else {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isNow ? Design.liveActionGreen.opacity(0.10) : (isExpanded ? Design.popoverCardHoverFill : Design.popoverCardFill))
+                }
+            }
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Design.popoverCardStroke, lineWidth: 1)
+            Group {
+                if !inGroupedContainer {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Design.popoverCardStroke, lineWidth: 1)
+                }
+            }
         )
     }
 
@@ -1457,11 +1624,12 @@ struct ClassicPopoverView: View {
     }
 
     private func timeRangeText(for event: CalendarEventItem) -> String {
-        if event.isAllDay {
-            return L.t("All-day")
-        }
-        let f = PopoverFormatCache.timeFormatter(locale: locale, calendar: calendar, use24h: settings.use24HourClock, timeZone: .current)
-        return "\(f.string(from: event.startDate)) – \(f.string(from: event.endDate))"
+        PopoverFormatCache.eventTimeRange(
+            for: event,
+            locale: locale,
+            calendar: calendar,
+            use24h: settings.use24HourClock
+        )
     }
 
     private func relativeTimeLabel(for event: CalendarEventItem) -> String {
@@ -1531,6 +1699,7 @@ enum PopoverFormatCache {
     private static var shortDateFormatters: [String: DateFormatter] = [:]
     private static var weekdayFormatters: [String: DateFormatter] = [:]
     private static var timeFormatters: [String: DateFormatter] = [:]
+    private static var numericMonthDayFormatters: [String: DateFormatter] = [:]
 
     static func monthTitle(for date: Date, locale: Locale, calendar: Calendar) -> String {
         let key = locale.identifier
@@ -1609,6 +1778,43 @@ enum PopoverFormatCache {
         f.dateFormat = use24h ? "HH:mm" : "h:mm a"
         timeFormatters[key] = f
         return f
+    }
+
+    static func numericMonthDayFormatter(calendar: Calendar, timeZone: TimeZone) -> DateFormatter {
+        let key = "\(calendar.identifier)|\(timeZone.identifier)"
+        if let cached = numericMonthDayFormatters[key] {
+            cached.calendar = calendar
+            return cached
+        }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = calendar
+        f.timeZone = timeZone
+        f.dateFormat = "M/d"
+        numericMonthDayFormatters[key] = f
+        return f
+    }
+
+    static func eventTimeRange(
+        for event: CalendarEventItem,
+        locale: Locale,
+        calendar: Calendar,
+        use24h: Bool,
+        timeZone: TimeZone = .current
+    ) -> String {
+        if event.isAllDay {
+            return L.t("All-day")
+        }
+        var displayCal = calendar
+        displayCal.timeZone = timeZone
+        let tf = timeFormatter(locale: locale, calendar: displayCal, use24h: use24h, timeZone: timeZone)
+        let startTime = tf.string(from: event.startDate)
+        let endTime = tf.string(from: event.endDate)
+        if displayCal.isDate(event.startDate, inSameDayAs: event.endDate) {
+            return "\(startTime) – \(endTime)"
+        }
+        let df = numericMonthDayFormatter(calendar: displayCal, timeZone: timeZone)
+        return "\(df.string(from: event.startDate)) \(startTime) – \(df.string(from: event.endDate)) \(endTime)"
     }
 }
 

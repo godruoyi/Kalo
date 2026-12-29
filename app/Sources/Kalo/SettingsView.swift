@@ -652,6 +652,35 @@ struct SettingsView: View {
                 }
             }
 
+            // Popover Sections
+            SettingsGroup(title: L.t("Popover Sections")) {
+                SettingRow(
+                    label: L.t("Show Events in Popover"),
+                    description: L.t("Displays the selected day's events below the calendar.")
+                ) {
+                    SettingSwitch(isOn: $settings.showEventsInPopover)
+                }
+
+                if settings.showEventsInPopover {
+                    SettingsRowDivider()
+                    SettingRow(label: L.t("Event List Style")) {
+                        PillSegmentedControl(
+                            options: EventListStyle.allCases,
+                            selection: $settings.eventListStyle,
+                            label: { L.t($0.titleKey) }
+                        )
+                    }
+                }
+
+                SettingsRowDivider()
+                SettingRow(
+                    label: L.t("Show World Clocks in Popover"),
+                    description: L.t("Displays a compact city clock strip at the bottom of the popover.")
+                ) {
+                    SettingSwitch(isOn: $settings.showWorldClocks)
+                }
+            }
+
             // Display Preferences
             SettingsGroup(title: L.t("Calendar Display")) {
                 SettingRow(label: L.t("First Day of Week")) {
@@ -713,14 +742,6 @@ struct SettingsView: View {
                 SettingRow(label: L.t("Show Declined Events")) {
                     SettingSwitch(isOn: $settings.showDeclinedEvents)
                         .onChange(of: settings.showDeclinedEvents) { _, _ in store.reloadAll() }
-                }
-
-                SettingsRowDivider()
-                SettingRow(
-                    label: L.t("Show World Clocks in Popover"),
-                    description: L.t("Displays a compact city clock strip at the bottom of the popover.")
-                ) {
-                    SettingSwitch(isOn: $settings.showWorldClocks)
                 }
             }
 

@@ -55,6 +55,8 @@ enum ScreenshotGenerator {
         let hideLunar = ProcessInfo.processInfo.environment["KALO_SCREENSHOT_HIDE_LUNAR"] == "1"
         settings.showLunarCalendar = !hideLunar
         settings.showSolarTerms = !hideLunar
+        settings.showEventsInPopover = true
+        settings.eventListStyle = .grouped
         settings.showWorldClocks = true
         settings.showRemindersInPopover = false
         settings.useSampleEvents = false
@@ -164,6 +166,8 @@ enum ScreenshotGenerator {
         softLightSettings.showTraditionalFestivals = settings.showTraditionalFestivals
         softLightSettings.showLunarCalendar = settings.showLunarCalendar
         softLightSettings.showSolarTerms = settings.showSolarTerms
+        softLightSettings.showEventsInPopover = settings.showEventsInPopover
+        softLightSettings.eventListStyle = settings.eventListStyle
         softLightSettings.showWorldClocks = settings.showWorldClocks
         softLightSettings.showRemindersInPopover = false
         softLightSettings.useSampleEvents = false
@@ -333,6 +337,8 @@ enum ScreenshotGenerator {
         settings.showTraditionalFestivals = true
         settings.showLunarCalendar = true
         settings.showSolarTerms = true
+        settings.showEventsInPopover = true
+        settings.eventListStyle = .grouped
         settings.showWorldClocks = true
         settings.showRemindersInPopover = false
         settings.useSampleEvents = false
