@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import Foundation
 
 enum MenuBarIconStyle: String, CaseIterable, Identifiable, Codable {
@@ -212,32 +213,35 @@ enum MenuBarFormatter {
 
     @MainActor
     private static func renderDynamicDayBadge(day: Int) -> NSImage {
-        let size = NSSize(width: 17, height: 16)
+        let size = NSSize(width: 20, height: 16)
         let image = NSImage(size: size, flipped: false) { rect in
-            let box = NSRect(x: 1, y: 1, width: rect.width - 2, height: rect.height - 2)
+            // 18×13.5 rounded rect with 1.25pt stroke leaves 16.75×12.25 inner space,
+            // giving ~2.6pt equal padding on all four sides around a 9.5pt bold two-digit day.
+            let box = NSRect(x: 1, y: 1.25, width: rect.width - 2, height: rect.height - 2.5)
             let path = NSBezierPath(roundedRect: box, xRadius: 3.2, yRadius: 3.2)
             NSColor.black.setStroke()
             path.lineWidth = 1.25
             path.stroke()
 
-            // Top calendar header bar
-            let headerRect = NSRect(x: box.minX, y: box.maxY - 3.6, width: box.width, height: 3.6)
-            let headerPath = NSBezierPath(roundedRect: headerRect, xRadius: 1.5, yRadius: 1.5)
-            NSColor.black.setFill()
-            headerPath.fill()
-
-            // Day number
-            let str = "\(day)" as NSString
+            // Center the digit ink optically using CoreText glyph path bounds
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 8.8, weight: .bold),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .bold),
                 .foregroundColor: NSColor.black,
             ]
-            let textSize = str.size(withAttributes: attrs)
-            let textPoint = NSPoint(
-                x: box.midX - textSize.width / 2,
-                y: box.minY + (box.height - 3.6 - textSize.height) / 2 - 0.3
-            )
-            str.draw(at: textPoint, withAttributes: attrs)
+            let attrStr = NSAttributedString(string: "\(day)", attributes: attrs)
+            let line = CTLineCreateWithAttributedString(attrStr)
+            let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.saveGState()
+                ctx.textMatrix = .identity
+                ctx.textPosition = CGPoint(
+                    x: box.midX - glyphBounds.midX,
+                    y: box.midY - glyphBounds.midY
+                )
+                CTLineDraw(line, ctx)
+                ctx.restoreGState()
+            }
             return true
         }
         image.isTemplate = true
