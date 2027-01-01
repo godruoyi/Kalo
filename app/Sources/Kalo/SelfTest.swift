@@ -2838,6 +2838,33 @@ enum SelfTest {
             "Same-day timed event formats as HH:mm – HH:mm"
         )
 
+        let ten = localDate(2026, 12, 29, hour: 10)
+        let halfPast = ten.addingTimeInterval(30 * 60)
+        let first = makeEvent(id: "10:00", start: ten, end: halfPast)
+        let second = makeEvent(id: "10:30", start: halfPast, end: meeting.startDate)
+
+        func upNext(_ secondsAfterTen: TimeInterval) -> String? {
+            CalendarStore.selectUpNextEvent(
+                from: [second, first], now: ten.addingTimeInterval(secondsAfterTen)
+            )?.id
+        }
+
+        expectEqual(upNext(-300), first.id, "Show the nearest meeting five minutes before it starts")
+        expectEqual(upNext(0), first.id, "Keep the meeting at its exact start time")
+        expectEqual(upNext(0.5), first.id, "A refresh just after the hour keeps the current meeting")
+        expectEqual(upNext(299), first.id, "Keep the current meeting during its first five minutes")
+        expectEqual(upNext(300), second.id, "Resume the next countdown after five minutes")
+        expectEqual(upNext(1800), second.id, "Switch to the back-to-back meeting at its start")
+        expectEqual(upNext(2400), second.id, "Keep an ongoing meeting when no later event exists")
+        expectEqual(upNext(3600), nil, "Remove the final meeting when it ends")
+
+        let brief = makeEvent(id: "brief", start: ten, end: ten.addingTimeInterval(120))
+        expectEqual(
+            CalendarStore.selectUpNextEvent(from: [brief, second], now: brief.endDate)?.id,
+            second.id,
+            "A short meeting loses priority as soon as it ends"
+        )
+
         // Cross-timezone 24h Out-of-Office block (Dec 28 13:00 – Dec 29 13:00 UTC+8)
         let ooo = makeEvent(
             id: "ooo",

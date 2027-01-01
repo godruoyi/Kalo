@@ -463,12 +463,28 @@ final class CalendarStore: ObservableObject {
             if declined && !showDeclined { return nil }
             guard ev.endDate > now && ev.startDate <= windowEnd else { return nil }
             return makeItem(from: ev, isDeclined: declined)
-        }.sorted { lhs, rhs in
+        }
+        return selectUpNextEvent(from: candidates, now: now)
+    }
+
+    nonisolated static func selectUpNextEvent(from events: [CalendarEventItem], now: Date) -> CalendarEventItem? {
+        let current = events.filter { $0.isHappeningNow(at: now) }.max { lhs, rhs in
+            if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
+            return lhs.endDate > rhs.endDate
+        }
+
+        // Keep the join button available for the first five minutes of a meeting.
+        if let current, now.timeIntervalSince(current.startDate) < 5 * 60 {
+            return current
+        }
+
+        let upcoming = events.filter {
+            !$0.isAllDay && !$0.isMultiDaySpan && $0.startDate > now
+        }.min { lhs, rhs in
             if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
             return lhs.endDate < rhs.endDate
         }
-
-        return candidates.first(where: { $0.startDate >= now }) ?? candidates.first
+        return upcoming ?? current
     }
 
     private nonisolated static func isCurrentUserDeclined(_ ev: EKEvent) -> Bool {
@@ -659,7 +675,7 @@ final class CalendarStore: ObservableObject {
             grouped[k] = Self.sortEvents(v)
         }
         monthEventsByDayKey = grouped
-        upNextEvent = items.first(where: { !$0.isAllDay && !$0.isMultiDaySpan && $0.endDate > now })
+        upNextEvent = Self.selectUpNextEvent(from: items, now: now)
     }
 
     #if KALO_DEV
